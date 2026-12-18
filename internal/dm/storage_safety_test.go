@@ -149,6 +149,9 @@ func TestCLIInputAndIsolation(t *testing.T) {
 	s := lab(t)
 	t.Chdir(s.dir)
 	t.Setenv("CODEX_THREAD_ID", "lead")
+	if _, registered := actions["install"]; registered {
+		t.Fatal("Codex owns plugin installation")
+	}
 	var output bytes.Buffer
 	for _, arg := range []string{"--help", "--version", "-h", "version"} {
 		output.Reset()

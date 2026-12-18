@@ -8,10 +8,8 @@ import (
 	"debug/elf"
 	"debug/macho"
 	"debug/pe"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,7 +96,7 @@ func write(p string, b []byte, mode os.FileMode) error {
 	}
 	return os.Rename(f.Name(), p)
 }
-func build(p platform) (string, error) {
+func build(p platform, files bundle) (string, error) {
 	tmp, e := os.CreateTemp("dist", ".dm-bin-*")
 	if e != nil {
 		return "", e
@@ -121,67 +119,32 @@ func build(p platform) (string, error) {
 	if e = p.verify(b); e != nil {
 		return "", e
 	}
-	var dist bytes.Buffer
-	z := zip.NewWriter(&dist)
-	if e = add(z, p.binary(), b, 0755); e != nil {
-		return "", e
-	}
-	for _, name := range []string{"INSTALL.md", "README.md", "THIRD_PARTY_NOTICES.txt"} {
-		data, e := os.ReadFile(name)
-		if e != nil {
-			return "", e
-		}
-		if e = add(z, name, data, 0644); e != nil {
-			return "", e
-		}
-	}
-	if e = z.Close(); e != nil {
+	blob, e := p.archive(files, b)
+	if e != nil {
 		return "", e
 	}
 	out := filepath.Join("dist", p.name())
-	if e = write(out, dist.Bytes(), 0644); e != nil {
+	if e = write(out, blob, 0644); e != nil {
 		return "", e
 	}
-	blob, e := os.ReadFile(out)
+	blob, e = os.ReadFile(out)
 	if e != nil {
 		return "", e
 	}
-	reader, e := zip.NewReader(bytes.NewReader(blob), int64(len(blob)))
-	if e != nil {
+	if e = p.checkArchive(blob, files, b); e != nil {
 		return "", e
-	}
-	if len(reader.File) != 4 || reader.File[0].Name != p.binary() || reader.File[0].Mode()&0111 == 0 {
-		return "", errors.New("invalid archive layout")
-	}
-	for _, entry := range reader.File {
-		f, e := entry.Open()
-		if e != nil {
-			return "", e
-		}
-		got, e := io.ReadAll(f)
-		_ = f.Close()
-		if e != nil || len(got) == 0 || entry.Name == p.binary() && !bytes.Equal(got, b) {
-			return "", errors.New("archive verification failed")
-		}
 	}
 	if p.system == runtime.GOOS && p.arch == runtime.GOARCH {
-		if e = write(filepath.Join("plugins", "dev-mgmt", "bin", p.binary()), b, 0755); e != nil {
+		if e = write(filepath.FromSlash(p.binaryPath()), b, 0755); e != nil {
 			return "", e
 		}
 	}
 	return fmt.Sprintf("%x  %s\n", sha256.Sum256(blob), p.name()), nil
 }
 func run() error {
-	m, e := os.ReadFile("plugins/dev-mgmt/plugin.json")
+	files, e := loadBundle(".")
 	if e != nil {
 		return e
-	}
-	var manifest struct{ Name, Version string }
-	if e = json.Unmarshal(m, &manifest); e != nil {
-		return e
-	}
-	if manifest.Version != dm.Version || manifest.Name != "dev-mgmt" {
-		return errors.New("manifest version mismatch")
 	}
 	if e = os.MkdirAll("dist", 0755); e != nil {
 		return e
@@ -190,7 +153,7 @@ func run() error {
 	for _, osName := range []string{"darwin", "linux", "windows"} {
 		for _, arch := range []string{"amd64", "arm64"} {
 			target := platform{osName, arch}
-			line, e := build(target)
+			line, e := build(target, files)
 			if e != nil {
 				return fmt.Errorf("%s: %w", target.name(), e)
 			}

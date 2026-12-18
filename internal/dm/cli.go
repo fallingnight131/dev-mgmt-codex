@@ -77,7 +77,6 @@ var actions = map[string]handler{
 	"identity use":       command(useIdentity),
 	"init apply":         command(applyInit),
 	"init plan":          command(planInit),
-	"install":            command(installPlugin),
 	"issue draft":        command(issueDraft),
 	"issue link":         command(linkIssue),
 	"issue list":         command(listIssues),
@@ -226,7 +225,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains([]string{"doctor", "init plan", "repo inspect", "identity add", "identity list", "install", "preview watch"}, name) {
+	if slices.Contains([]string{"doctor", "init plan", "repo inspect", "identity add", "identity list", "preview watch"}, name) {
 		return f(w, data)
 	}
 	if name != "init apply" && !w.initialized() {

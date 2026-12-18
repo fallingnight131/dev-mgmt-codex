@@ -1,14 +1,28 @@
-# dev-mgmt
+# <img src="plugins/dev-mgmt/skills/workspace/assets/logo.svg" alt="" width="38" height="38"> dev-mgmt
 
 在 Codex 中用一个项目管理多个 Git 仓库。主会话协调任务，开发会话在独立 Git 工作树修改代码，运维会话把多个任务组合成可预览的版本。验收使用同一环境，批次结束后再更新。
 
-**把仓库链接发给你的 Agent 即可发起安装。**
+## 安装到 Codex
+
+把下面这句话发给 Agent 即可发起安装。
 
 > 请阅读 https://github.com/fallingnight131/dev-mgmt-codex 的 INSTALL.md，为当前用户安装并验证开发管理插件。仅安装，暂不初始化项目。
 
-插件需要配套的本地 CLI。若对应版本尚未发布，请使用 Go 1.26 或更高版本按下方安装指南从源码构建。已有发行包时，无需安装 Go。
+[下载正式发行包](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) · [安装、升级与卸载](INSTALL.md)
 
-[安装与自检](INSTALL.md) · [接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
+支持 Windows、macOS 和 Linux 的 x64 与 ARM64。每个 ZIP 都是完整的本地插件市场，已包含对应平台的程序、Skill 和图标。用户只需准备 Git 和支持插件管理的 Codex CLI，无需安装 Go。
+
+手动安装时，按 [安装指南](INSTALL.md) 核对同一发行版的 `SHA256SUMS`，将完整 ZIP 解压到固定目录，保留隐藏的 `.agents`。以推荐目录为例，在 PowerShell 或 Shell 中运行以下命令。
+
+```sh
+codex plugin marketplace add "$HOME/.local/share/dev-mgmt/marketplace" --json
+codex plugin add dev-mgmt@fallingnight-tools --json
+codex plugin list --marketplace fallingnight-tools --json
+```
+
+保留解压目录供后续升级使用。安装后用回执中的 `installedPath` 找到 `bin/dev-mgmt`（Windows 为 `bin/dev-mgmt.exe`），运行 `doctor` 自检。直接登记未构建的 GitHub 源码会缺少本地程序。
+
+[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
 ## 在 Codex 中使用
 
@@ -59,7 +73,7 @@
     └── state/              预览、服务、占用和恢复记录
 ```
 
-- CLI 用 Go 实现，依赖本机 Git。跨平台包自带 Skill。需要支持 `git merge-tree --write-tree` 的 Git，空仓库任务另需支持 `git worktree add --orphan`。本机程序不依赖后台管理服务器。
+- CLI 用 Go 实现，依赖本机 Git。需要支持 `git merge-tree --write-tree` 的 Git，空仓库任务另需支持 `git worktree add --orphan`。本机程序不依赖后台管理服务器。
 - Codex 负责对话、弹框、工作树挂接、会话读写、临时子 Agent 和侧栏浏览器。依客户端能力与用户授权使用。真实 GitHub、GitLab 工单及 PR/MR 通过已授权的连接器、gh、glab 或目标 API 执行。CLI 保存回执，不保存平台登录口令。
 - 使用内置 Git 预览无需 Docker。启动、探测、构建和部署由已审查的项目脚本完成，必须按项目接入。共享目标还需要部署方共同遵守的占用机制。共享开发服务器每次实际覆盖前都要重新确认。测试环境仅按用户要求更新。首版未开放生产发布。
 - 验收结论绑定实际组合。冻结时仍能开发和生成快照。未交付、未确认归属、存在忽略文件或被其他任务占用时保留资源。同步、提交、推送、创建或合并请求、完结以及成果清理分别按用户指令执行。
@@ -68,7 +82,7 @@
 
 ## 开发与验证
 
-Go 1.26+。在仓库根执行以下命令。开发版可用 `go run . --help` 获取命令清单，`go run . doctor` 自检。框架统一接受 `--root`、`--session` 和 `--input 文件或-` 或 `--json`。返回一个 JSON 对象，检查退出码和 ok。涉及凭据只从本地标准输入录入。
+Go 1.26+。在源码仓库根执行以下命令。开发版可用 `go run . --help` 获取命令清单，`go run . doctor` 自检。框架统一接受 `--root`、`--session` 和 `--input 文件或-` 或 `--json`。返回一个 JSON 对象，检查退出码和 ok。涉及凭据只从本地标准输入录入。
 
 ```sh
 go mod verify
@@ -80,7 +94,7 @@ go run ./cmd/release
 
 测试通过后再检查覆盖率。在同一份源码、同一平台上使用刚生成的 `coverage.out`。`go run ./cmd/coverage` 根据 Go 覆盖率文件中的语句数加权统计，直接用整数判断，打印时保留三位小数。`internal/dm` 整体至少 85%，每一类高风险操作至少 95%。任一项不足、缺少函数记录或选取范围与源码不匹配都会返回非零退出码。可用 `go tool cover -html=coverage.out -o coverage.html` 查看未执行的代码。
 
-[检查范围](cmd/coverage/main.go)涵盖迁移与主分支切换、未提交改动恢复、Git 交付、任务与工作树创建、会话交接和归档、工作树回收、凭据、部署回退、预览和快照、验收、共享记忆、成果清理、成果归档和基准样本、冲突裁决、调研与本地问题记录、平台写入、安装、Git 身份及命令执行、路径与文件锁。使用完整文件或完整函数，按当前平台参与编译的实现计数。每类独立判断，合计值仅供参考。新增会改写代码、凭据或外部状态的入口时，同时维护检查范围和失败用例。
+[检查范围](https://github.com/fallingnight131/dev-mgmt-codex/blob/main/cmd/coverage/main.go)涵盖迁移与主分支切换、未提交改动恢复、Git 交付、任务与工作树创建、会话交接和归档、工作树回收、凭据、部署回退、预览和快照、验收、共享记忆、成果清理、成果归档和基准样本、冲突裁决、调研与本地问题记录、平台写入、Git 身份及命令执行、路径与文件锁。使用完整文件或完整函数，按当前平台参与编译的实现计数。每类独立判断，合计值仅供参考。新增会改写代码、凭据或外部状态的入口时，同时维护检查范围和失败用例。
 
 异常中断测试在独立进程持有工作区锁时退出，再由新调用核对磁盘、Git 和模拟服务的实际状态。监听器测试在收到首次预览回执后强制终止测试创建的子进程，验证重启后能保留暂存区和本地编辑。其余故障测试在临时目录拒绝指定写入或 Git 命令，检查用户编辑、部分暂存、旧版数据和外部占用是否保留。需要定位问题时，可单独运行以下用例。覆盖率检查始终使用全量测试生成的报告。
 
@@ -90,8 +104,14 @@ go test ./internal/dm -count=1 -timeout=30m -run 'ProcessExit|ForcedTermination|
 
 在支持 Go 竞态检测且已启用 cgo 的开发环境执行 `go test -race ./... -count=1 -timeout=45m`。可另用 `-shuffle=on` 乱序运行，复现时把 `on` 换成测试输出中的种子值。
 
-`go run ./cmd/release` 只生成本地文件，验证 Windows、macOS 和 Linux 的 amd64 / arm64 可执行格式、归档和校验值。输出在 `dist/`，当前平台的开发程序另放在 `plugins/dev-mgmt/bin/`，均不纳入 Git。发布时将版本号与插件清单、安装脚本一同更新，由维护者明确发起标签与 Release 发布。
+### 构建和验证原生插件
 
-需要实际 Codex CLI 时，额外设置 `DEV_MGMT_TEST_CODEX=1` 并执行 `go test ./internal/dm -run TestActualCodex -count=1 -v`。用临时用户目录和 CODEX_HOME 试装两次，检查其他插件、自检及新启动的 app-server 的 Skill 列表，不发起模型请求。普通测试只使用本地临时仓库和模拟的部署、锁及平台回执。
+`go run ./cmd/release` 在 `dist/` 输出六个市场 ZIP 和一份 `SHA256SUMS`，并在 `plugins/dev-mgmt/bin/` 写入当前平台的开发程序。这些产物均不纳入 Git。构建器只打包明确列出的文件，核对平台、插件版本、市场索引、归档内容和执行权限。此命令仅生成本地文件。
+
+正式发布前先构建，再设置环境变量 `DEV_MGMT_TEST_CODEX=1` 并运行 `go test ./cmd/release -run '^TestActualCodex
+
+第三方依赖许可见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。 -count=1 -v`。测试使用临时用户目录和 `CODEX_HOME`，从本机平台 ZIP 两次登记并安装，验证插件列表、缓存程序、图标、Skill 及卸载后的数据保留，不发起模型请求。要复验下载的同一份发行包，可将 `DEV_MGMT_TEST_DIST` 指向包含对应 ZIP 和 `SHA256SUMS` 的绝对路径，保留同一次构建产生的本机程序用于逐字节比对。
+
+发布新版本时同步更新 CLI、插件清单和安装指南。用通过验证的提交创建版本标签，将六个 ZIP 和 `SHA256SUMS` 作为同一 GitHub Release 的附件。
 
 第三方依赖许可见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。

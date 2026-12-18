@@ -3,10 +3,55 @@ package dm
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// TestMain delegates the gh and glab copies in the temporary PATH here.
+func fixtureAPI() int {
+	args := os.Args[1:]
+	if len(args) < 6 || args[0] != "api" || args[1] != "--hostname" || args[2] != "example.invalid" || args[3] != "--method" {
+		return 2
+	}
+	if len(args) > 6 {
+		var obj Object
+		if len(args) != 8 || args[6] != "--input" || args[7] != "-" || json.NewDecoder(os.Stdin).Decode(&obj) != nil || obj["title"] != "示例" {
+			return 2
+		}
+	}
+	fmt.Print(os.Getenv("DM_TEST_API"))
+	return 0
+}
+
+func fixtureTools(t *testing.T, names ...string) {
+	t.Helper()
+	bin := t.TempDir()
+	exe, e := os.Executable()
+	must(t, e)
+	for _, tool := range names {
+		file := tool
+		if runtime.GOOS == "windows" {
+			file += ".exe"
+		}
+		dest := filepath.Join(bin, file)
+		must(t, copyNew(exe, dest))
+		must(t, os.Chmod(dest, 0700))
+	}
+	t.Setenv("DM_TEST_TOOLS", "isolated")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tool := range names {
+		p, e := exec.LookPath(tool)
+		must(t, e)
+		if !samePath(filepath.Dir(p), bin) {
+			t.Fatalf("external %s not isolated", tool)
+		}
+	}
+}
 
 type platformFunc func(string, string, any, any) error
 

@@ -43,7 +43,6 @@ var risks = []group{
 	{"需求冲突裁决与交付检查", "conflicts"},
 	{"调研、任务进度和本地问题记录", "records issue_route"},
 	{"平台工单与合并请求", "forge forge_issue forge_review"},
-	{"插件安装与个人目录", "install"},
 	{"Git 身份与命令执行", "git identity"},
 	{"文件路径、原子写入和锁", "store.openWorkspace,valid,portable,within,atomic,replaceFile,seed,read,write,save,acquire,lock"},
 }

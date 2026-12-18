@@ -13,10 +13,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv("DM_TEST_TOOLS") == "isolated" {
-		if code, handled := fixtureCommand(); handled {
-			os.Exit(code)
-		}
+	if os.Getenv("DM_TEST_TOOLS") == "isolated" && len(os.Args) > 1 && os.Args[1] == "api" {
+		os.Exit(fixtureAPI())
 	}
 	if len(os.Args) == 2 && os.Args[1] == "mock-service" && os.Getenv("DEV_MGMT_ROOT") != "" {
 		if e := mockService(); e != nil {

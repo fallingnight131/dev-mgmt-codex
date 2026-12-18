@@ -5,7 +5,7 @@ description: 用 dev-mgmt 初始化和管理 Codex 工作区。用户指定本�
 
 # 开发管理
 
-先确定 Codex 项目的主要文件夹和当前会话 ID。以下路径都相对本文件所在目录。使用 `../../bin/dev-mgmt`，Windows 使用 `../../bin/dev-mgmt.exe`。若程序缺失或版本不符，报告安装问题，避免用其他项目的程序。无需 MCP。
+先确定 Codex 项目的主要文件夹和当前会话 ID。以下路径都相对本文件所在目录。使用 `../../bin/dev-mgmt`，Windows 使用 `../../bin/dev-mgmt.exe`。若程序缺失或版本与插件清单不符，先检查本地市场来源和发行包，再按仓库的 INSTALL.md 恢复原生安装。不要借用其他项目的程序或直接修补 Codex 缓存。无需 MCP。
 
 1. 在主要文件夹运行 `dev-mgmt doctor`。未初始化时，只在用户明确要求初始化后读[项目接管](references/setup.md)。安装本身不接管项目。
 2. 已初始化时，运行 `dev-mgmt status`。先核对会话职责、有效记忆、任务与实际工作树。以 CLI 的 `--root` 指定项目根，使用当前会话真实 ID。不要借用其他会话的 ID。命令需要结构化输入时通过 `--input -` 传 UTF-8 JSON 或 `--input 文件路径`。检查退出码及 `ok`，失败时保留现场并报告可恢复的下一步。
