@@ -47,6 +47,15 @@ func (w *workspace) conventions() (conventionIndex, error) {
 	return c, nil
 }
 
+func privateFolder(rel string) bool {
+	for _, name := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.EqualFold(name, "secrets") || strings.EqualFold(name, ".secrets") {
+			return true
+		}
+	}
+	return false
+}
+
 func guideName(rel string) bool {
 	name := strings.ToLower(filepath.Base(rel))
 	switch name {
@@ -70,9 +79,9 @@ func (w *workspace) guideSources(extra []string) (map[string]string, error) {
 			return nil
 		}
 		rel := w.rel(p)
-		skip := protected(rel) || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0
+		skip := privateFolder(rel) || protected(rel) || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0
 		if d.IsDir() {
-			if skip || strings.Count(rel, "/") >= 6 || slices.Contains([]string{".codex", ".workspace", "worktrees", "references", "artifacts", "build", "vendor", ".cache"}, strings.ToLower(d.Name())) {
+			if skip || slices.Contains([]string{".worktrees", "archives"}, strings.ToLower(rel)) || strings.Count(rel, "/") >= 6 || slices.Contains([]string{".codex", ".workspace", "worktrees", "references", "artifacts", "build", "vendor", ".cache"}, strings.ToLower(d.Name())) {
 				return fs.SkipDir
 			}
 			return nil
@@ -86,7 +95,7 @@ func (w *workspace) guideSources(extra []string) (map[string]string, error) {
 		return nil, err
 	}
 	for _, rel := range extra {
-		if protected(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") || strings.Contains(rel, `\`) {
+		if privateFolder(rel) || protected(rel) || !strings.EqualFold(filepath.Ext(rel), ".md") || strings.Contains(rel, `\`) {
 			return nil, fmt.Errorf("规范索引只接受工作区内的 Markdown 文件 %q", rel)
 		}
 		paths[rel] = ""
@@ -172,7 +181,7 @@ func movedName(name string, moves []move) string {
 	return name
 }
 
-func (w *workspace) saveConventions(c conventionIndex, moves []move) error {
+func (c *conventionIndex) remap(moves []move) {
 	for i, name := range c.Extra {
 		c.Extra[i] = movedName(name, moves)
 	}
@@ -189,6 +198,15 @@ func (w *workspace) saveConventions(c conventionIndex, moves []move) error {
 		}
 	}
 	slices.Sort(c.Extra)
+	mapped := map[string]string{}
+	for path, hash := range c.Sources {
+		mapped[movedName(path, moves)] = hash
+	}
+	c.Sources = mapped
+}
+
+func (w *workspace) saveConventions(c conventionIndex, moves []move) error {
+	c.remap(moves)
 	current, err := w.guideSources(c.Extra)
 	if err != nil {
 		return err
@@ -196,7 +214,7 @@ func (w *workspace) saveConventions(c conventionIndex, moves []move) error {
 	// If a branch switch revealed different rules, keep the reviewed digest.
 	// status must flag the new text before a decision can be reused.
 	for name, hash := range c.Sources {
-		current[movedName(name, moves)] = hash
+		current[name] = hash
 	}
 	c.Sources = current
 	return w.save(conventionsFile, c)

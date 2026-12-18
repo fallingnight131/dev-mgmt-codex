@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 type transferArgs struct {
@@ -84,11 +85,11 @@ func historySession(w *workspace, in historical) (any, error) {
 	if in.Path == "" {
 		in.Path = old.Path
 	}
-	if in.Path == "" || in.Evidence == "" {
+	if strings.TrimSpace(in.Path) == "" || strings.TrimSpace(in.Evidence) == "" {
 		return nil, errors.New("请说明项目原路径、提取依据或阻塞原因")
 	}
 	if in.State != "inventory" && in.State != "blocked" {
-		if in.Cursor == "" {
+		if strings.TrimSpace(in.Cursor) == "" {
 			return nil, errors.New("需要最后核对的轮次或更新时间")
 		}
 		idx, e := w.memoryIndex()
@@ -107,11 +108,18 @@ func historySession(w *workspace, in historical) (any, error) {
 		}
 	}
 	if in.State == "archived" {
-		if old.State != "verified" || old.Cursor != in.Cursor || !old.Clear || !in.Clear || in.Receipt == "" || !slices.Equal(old.Tasks, in.Tasks) || !slices.Equal(old.Facts, in.Facts) {
+		d, err := w.desktopRecord()
+		if err != nil {
+			return nil, err
+		}
+		if d.Primary != w.Actor || d.Plan.check(s.Primary.ID, s.Operations.ID) != nil || !d.Plan.includes(in.Session) {
+			return old, errors.New("本次会话交接未授权归档此会话，请重新确认清单")
+		}
+		if old.State != "verified" || old.Cursor != in.Cursor || !old.Clear || !in.Clear || strings.TrimSpace(in.Receipt) == "" || !slices.Equal(old.Tasks, in.Tasks) || !slices.Equal(old.Facts, in.Facts) {
 			return old, errors.New("归档前需先复核最后进度、交接范围及实际回执")
 		}
 	}
-	if in.State == "already_archived" && in.Receipt == "" {
+	if in.State == "already_archived" && strings.TrimSpace(in.Receipt) == "" {
 		return nil, errors.New("请提供平台已归档状态")
 	}
 	if in.Clear || in.State == "archived" || in.State == "already_archived" {

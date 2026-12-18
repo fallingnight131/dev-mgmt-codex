@@ -59,6 +59,9 @@ func initInventory(w *workspace) (Object, error) {
 			return nil
 		}
 		if d.IsDir() {
+			if p != w.Root && (privateFolder(rel) || slices.Contains([]string{"archives", ".worktrees", ".workspace"}, strings.ToLower(rel))) {
+				return fs.SkipDir
+			}
 			if strings.Count(rel, "/") >= 6 || p != w.Root && slices.Contains([]string{".git", meta, ".codex", "worktrees", "references", "node_modules", "target", "dist", ".venv", "build"}, d.Name()) {
 				return fs.SkipDir
 			}
@@ -90,25 +93,34 @@ type move struct {
 	To   string `json:"to"`
 }
 type journal struct {
-	Mode     string            `json:"mode"`
-	Handoffs map[string]string `json:"handoffs,omitempty" yaml:"handoffs,omitempty"`
-	State    string            `json:"state"`
-	Moves    map[string]string `json:"moves"`
-	Dirty    []string          `json:"dirty_originals" yaml:"dirty_originals"`
-	Updated  string            `json:"updated"`
+	Relocation string            `json:"root_in_progress,omitempty" yaml:"root_in_progress,omitempty"`
+	Retained   map[string]string `json:"retained,omitempty" yaml:"retained,omitempty"`
+	Empty      []string          `json:"removed_empty,omitempty" yaml:"removed_empty,omitempty"`
+	Mode       string            `json:"mode"`
+	Handoffs   map[string]string `json:"handoffs,omitempty" yaml:"handoffs,omitempty"`
+	State      string            `json:"state"`
+	Updates    map[string]string `json:"path_updates,omitempty" yaml:"path_updates,omitempty"`
+	Moves      map[string]string `json:"moves"`
+	Dirty      []string          `json:"dirty_originals" yaml:"dirty_originals"`
+	Updated    string            `json:"updated"`
 }
 type initArgs struct {
-	Mode      string            `json:"mode"`
-	Plan      string            `json:"plan"`
-	Answers   map[string]string `json:"answers"`
-	Rules     []string          `json:"rules"`
-	Conflicts []initQuestion    `json:"conflicts"`
-	Confirm   bool              `json:"confirm"`
-	Catalog   catalog           `json:"catalog"`
-	Moves     []move            `json:"moves"`
-	Identity  string            `json:"default_identity"`
-	Alias     string            `json:"alias"`
-	Ops       string            `json:"operations_session"`
+	Retain      map[string]string `json:"retain,omitempty"`
+	RemoveEmpty []string          `json:"remove_empty,omitempty"`
+	Mode        string            `json:"mode"`
+	Desktop     *desktopPlan      `json:"desktop"`
+	PathUpdates []pathUpdate      `json:"path_updates"`
+	RootKeep    []string          `json:"root_keep"`
+	Plan        string            `json:"plan"`
+	Answers     map[string]string `json:"answers"`
+	Rules       []string          `json:"rules"`
+	Conflicts   []initQuestion    `json:"conflicts"`
+	Confirm     bool              `json:"confirm"`
+	Catalog     catalog           `json:"catalog"`
+	Moves       []move            `json:"moves"`
+	Identity    string            `json:"default_identity"`
+	Alias       string            `json:"alias"`
+	Ops         string            `json:"operations_session"`
 }
 
 func (w *workspace) moveOne(m move, j *journal) error {
@@ -120,9 +132,8 @@ func (w *workspace) moveOne(m move, j *journal) error {
 	if err != nil {
 		return err
 	}
-	dest := strings.Split(filepath.ToSlash(m.To), "/")
 	first := strings.Split(filepath.ToSlash(m.From), "/")[0]
-	if len(dest) < 2 || !slices.Contains([]string{"repos", "references", "docs", "artifacts"}, dest[0]) ||
+	if !moveTarget(m.To) || privateFolder(m.From) ||
 		slices.Contains([]string{meta, "worktrees", "references"}, strings.ToLower(first)) ||
 		strings.HasPrefix(dst+string(os.PathSeparator), src+string(os.PathSeparator)) {
 		return errors.New("迁移路径必须由工作区内可移动项指向指定归类目录")
@@ -162,6 +173,9 @@ func (w *workspace) moveOne(m move, j *journal) error {
 		if e != nil {
 			return e
 		}
+		if privateFolder(d.Name()) || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return errors.New("目录含秘密存储或链接，先拆分迁移清单")
+		}
 		if d.Name() == ".git" {
 			if filepath.Dir(p) != src || !d.IsDir() || exists(filepath.Join(p, "worktrees")) || exists(filepath.Join(src, ".gitmodules")) {
 				return errors.New("嵌套仓库、子模块或存在关联检出，需要先核对迁移关系")
@@ -180,7 +194,7 @@ func (w *workspace) moveOne(m move, j *journal) error {
 	if err = os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
 		return err
 	}
-	if err = os.Rename(src, dst); err != nil {
+	if err = renameNew(src, dst); err != nil {
 		return err
 	}
 	if !exists(dst) || exists(src) {
@@ -375,18 +389,71 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 	if j.Moves == nil {
 		j.Moves = map[string]string{}
 	}
+	if j.Updates == nil {
+		j.Updates = map[string]string{}
+	}
+	if len(a.Retain) > 0 {
+		if j.Retained == nil {
+			j.Retained = map[string]string{}
+		}
+		for rel, reason := range a.Retain {
+			j.Retained[rel] = reason
+		}
+	}
+	for rel := range j.Retained {
+		if movedName(rel, a.Moves) != rel || slices.Contains(a.RemoveEmpty, rel) {
+			delete(j.Retained, rel)
+		}
+	}
 	j.Mode = review.Index.Mode
 	j.Handoffs = map[string]string{}
 	j.State = "in_progress"
+	if layout := review.Root; layout != nil && a.Answers["root:"+layout.Repo] == "relocate" {
+		r := review.Catalog.Repos[layout.Repo]
+		_, probe := a.Catalog.Repos[layout.Repo]
+		if err = w.validateRepo(&r, probe); err != nil {
+			return nil, err
+		}
+		j.Relocation = fingerprint(layout)
+		review.Catalog.Repos[layout.Repo] = r
+	}
+	if review.Resumed != nil {
+		j.Moves[". -> "+review.Resumed.Target] = "verified"
+	}
 	j.Updated = now()
 	j.Dirty = nil
 	if err = w.save(journalFile, j); err != nil {
 		return nil, err
 	}
+	moved := a.Moves
+	if layout := review.Root; layout != nil && a.Answers["root:"+layout.Repo] == "relocate" {
+		r := review.Catalog.Repos[layout.Repo]
+		if err = w.relocateRoot(*layout); err != nil {
+			if ch, e := w.rootChange(); e == nil && ch.State != "moving" {
+				j.State = "root_not_moved"
+				j.Relocation = ""
+				err = errors.Join(err, w.save(journalFile, j))
+			}
+			return j, err
+		}
+		r.Path = layout.Target
+		review.Catalog.Repos[layout.Repo] = r
+		j.Moves[". -> "+layout.Target] = "verified"
+		moved = layout.moves()
+		if err = w.save(journalFile, j); err != nil {
+			return j, err
+		}
+	}
 	for _, m := range a.Moves {
 		if err = w.moveOne(m, &j); err != nil {
 			return j, err
 		}
+	}
+	if err = w.applyUpdates(a.PathUpdates, review, &j); err != nil {
+		return j, err
+	}
+	if err = w.cleanupEmpty(a.RemoveEmpty, &j); err != nil {
+		return j, err
 	}
 	if err = w.setup(j.Mode); err != nil {
 		return j, err
@@ -402,6 +469,9 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 	c := review.Catalog
 	for id, r := range c.Repos {
 		_, probe := a.Catalog.Repos[id]
+		if review.Root != nil && review.Root.Repo == id && r.Path == review.Root.Target {
+			continue
+		}
 		if err = w.validateRepo(&r, probe); err != nil {
 			return j, fmt.Errorf("%s: %w", id, err)
 		}
@@ -473,15 +543,34 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 			return j, err
 		}
 	}
-	if err = w.saveConventions(review.Index, a.Moves); err != nil {
+	if err = w.saveConventions(review.Index, moved); err != nil {
 		return j, err
 	}
 	slices.Sort(j.Dirty)
+	j.Relocation = ""
 	j.State = "configured"
 	if len(j.Handoffs) > 0 {
 		j.State = "pending_takeover"
 	}
-	return j, w.save(journalFile, j)
+	check := desktopInput{}
+	if a.Desktop != nil {
+		check = desktopInput{Plan: a.Desktop, Primary: w.Actor, Confirm: true}
+	}
+	desktop, err := initSessions(w, check)
+	if err != nil {
+		return j, err
+	}
+	layout, err := w.layoutReview(j)
+	if err != nil {
+		return j, err
+	}
+	return struct {
+		journal
+		Layout     []layoutItem `json:"layout_review"`
+		Completion string       `json:"completion"`
+		Desktop    any          `json:"desktop"`
+		Next       string       `json:"next"`
+	}{j, layout, completion(j, desktop.(Object), layout), desktop, "目录状态与桌面交接分别核实。按授权同步主工作会话标题，处理运维和旧会话，再用 init sessions 复核，未完成项必须报告。"}, w.save(journalFile, j)
 }
 
 func status(w *workspace, _ empty) (any, error) {
@@ -501,7 +590,7 @@ func status(w *workspace, _ empty) (any, error) {
 	for id, r := range c.Repos {
 		g, e := w.original(r, true)
 		if e != nil {
-			repos[id] = Object{"error": e.Error()}
+			repos[id] = Object{"path": r.Path, "error": e.Error()}
 			continue
 		}
 		head, e := g.rev("HEAD")
@@ -512,7 +601,7 @@ func status(w *workspace, _ empty) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		state := Object{"head": head, "primary": r.Primary, "base": r.Base, "dirty": !clean}
+		state := Object{"path": r.Path, "head": head, "primary": r.Primary, "base": r.Base, "dirty": !clean}
 		sha, e := w.baseID(id, r, g, r.Base)
 		var last fetched
 		if err := optional(w.read(fetchFile(id, r.Base), &last)); err != nil {
@@ -538,5 +627,19 @@ func status(w *workspace, _ empty) (any, error) {
 		return nil, err
 	}
 	result["tasks"] = tasks
+	result["desktop"], err = initSessions(w, desktopInput{})
+	if err != nil {
+		return nil, err
+	}
+	var j journal
+	if err = optional(w.read(journalFile, &j)); err != nil {
+		return nil, err
+	}
+	layout, err := w.layoutReview(j)
+	if err != nil {
+		return nil, err
+	}
+	result["layout_review"] = layout
+	result["completion"] = completion(j, result["desktop"].(Object), layout)
 	return result, nil
 }

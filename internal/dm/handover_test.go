@@ -19,6 +19,8 @@ func TestHandover(t *testing.T) {
 	in["last_turn"] = "2"
 	s.fail("lead", "session history", in)
 	in["last_turn"] = "1"
+	s.refused("lead", "session history", in, "未授权")
+	authorizeArchive(t, s.workspace("lead"), "original")
 	s.ok("lead", "session history", in)
 	in["session"] = "lead"
 	in["state"] = "verified"

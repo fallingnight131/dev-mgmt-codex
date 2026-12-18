@@ -131,6 +131,11 @@ func TestHistoryArchiveGuards(t *testing.T) {
 	a.State = "archived"
 	a.Path = ""
 	a.Receipt = "recorded"
+	authorizeArchive(t, w, "old")
+	blank := a
+	blank.Receipt = "  "
+	_, e = historySession(w, blank)
+	wantError(t, e, "复核")
 	cursor := a
 	cursor.Cursor = "other"
 	_, e = historySession(w, cursor)

@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.1.3"
+const Version = "0.1.4"
 
 type Object = map[string]any
 type empty struct{}
@@ -77,6 +77,8 @@ var actions = map[string]handler{
 	"identity use":       command(useIdentity),
 	"init apply":         command(applyInit),
 	"init plan":          command(planInit),
+	"init sessions":      command(initSessions),
+	"init recover":       command(recoverRoot),
 	"issue draft":        command(issueDraft),
 	"issue link":         command(linkIssue),
 	"issue list":         command(listIssues),
@@ -229,8 +231,11 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if slices.Contains([]string{"doctor", "init plan", "repo inspect", "identity add", "identity list", "preview watch"}, name) {
 		return f(w, data)
 	}
-	if name != "init apply" && !w.initialized() {
+	if name != "init apply" && name != "init recover" && !w.initialized() {
 		return nil, errors.New("NOT_INITIALIZED 请先运行 init plan")
+	}
+	if name == "init recover" && !exists(filepath.Join(w.Root, meta, rootCheckpoint)) {
+		return nil, errors.New("没有根仓库恢复记录，请先执行 init plan")
 	}
 	// An incomplete choice must not even create a workspace lock directory.
 	// Recheck the plan under the workspace lock before the first mutation.
@@ -248,6 +253,18 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		return nil, err
 	}
 	defer unlock()
+	if name == "init recover" {
+		return f(w, data)
+	}
+	if name != "init apply" && name != "status" {
+		ch, e := w.rootChange()
+		if e != nil {
+			return nil, e
+		}
+		if ch.State == "moving" {
+			return nil, errors.New("ROOT_RECOVERY_REQUIRED 请先处理根仓库迁移中断")
+		}
+	}
 	if name != "init apply" {
 		if err = w.readConfig(); err != nil {
 			return nil, err

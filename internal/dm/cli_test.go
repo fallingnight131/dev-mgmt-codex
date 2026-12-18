@@ -124,6 +124,8 @@ func (s sandbox) initInput(in Object) Object {
 		q := raw.(Object)
 		id := q["id"].(string)
 		switch {
+		case strings.HasPrefix(id, "root:"):
+			answers[id] = "keep" // legacy root-checkout fixtures explicitly test keeping the original here
 		case strings.HasPrefix(id, "branch:"):
 			answers[id] = "adopt"
 			for _, opt := range q["options"].([]any) {

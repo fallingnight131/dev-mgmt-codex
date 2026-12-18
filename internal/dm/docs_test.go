@@ -146,7 +146,7 @@ func TestDocsUntrackedAndNested(t *testing.T) {
 	s := lab(t)
 	gitTest(t, s.dir, "init", "-q", "-b", "main")
 	write(t, s.file(docIndexPath), "untracked\n")
-	s.setup(nil)
+	s.setup(Object{"app": Object{"path": "."}})
 	if content(t, s.file(docIndexPath)) != "untracked\n" || !strings.Contains(gitTest(t, s.dir, "status", "--porcelain", "-uall"), docIndexPath) {
 		t.Fatal("hid or replaced an existing untracked document")
 	}
