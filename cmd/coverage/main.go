@@ -34,7 +34,7 @@ var risks = []group{
 	{"会话交接、消息回执和历史归档", "sessions handover.transfer,historySession"},
 	{"工作树和分支回收", "close parking.parkTree,resumeTree handover.experimentClose"},
 	{"凭据读写与访问权限", "secrets privacy_*"},
-	{"部署与回退", "ops_apply ops_config ops_plan ops_runner runtime"},
+	{"部署与回退", "ops_apply ops_config ops_plan ops_runner runtime workspace_env"},
 	{"预览组合、切换与快照", "snapshot preview"},
 	{"验收占用、结果登记和释放", "acceptance"},
 	{"共享记忆与历史修订", "memory memory_recovery"},

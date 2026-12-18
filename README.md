@@ -10,17 +10,19 @@
 
 [下载正式发行包](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) · [安装、升级与卸载](INSTALL.md)
 
-支持 Windows、macOS 和 Linux 的 x64 与 ARM64。每个 ZIP 都是完整的本地插件市场，已包含对应平台的程序、Skill 和图标。用户只需准备 Git 和支持插件管理的 Codex CLI，无需安装 Go。
+支持 Windows、macOS 和 Linux 的 x64 与 ARM64。按照 [Codex 个人插件布局](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually) 安装，用户只需 Git、解压工具和支持插件管理的 Codex，无需 Go。
 
-手动安装时，按 [安装指南](INSTALL.md) 核对同一发行版的 `SHA256SUMS`，将完整 ZIP 解压到固定目录，保留隐藏的 `.agents`。以推荐目录为例，在 PowerShell 或 Shell 中运行以下命令。
+1. 下载对应平台的 ZIP 和同版本 `SHA256SUMS`，核验后解压到空目录。**不要直接解压到用户主目录。**
+2. 将包内的 `.codex/plugins/dev-mgmt/` 放到 `~/.codex/plugins/dev-mgmt/`。将 `.agents/plugins/marketplace.json` 里的本插件条目合并到 `~/.agents/plugins/marketplace.json`。仅当个人清单不存在时才使用整份模板。
+3. Codex 会发现个人市场。运行以下命令。已有个人清单时将 `fallingnight-tools` 换成清单中的实际市场名。
 
 ```sh
-codex plugin marketplace add "$HOME/.local/share/dev-mgmt/marketplace" --json
+codex plugin marketplace list --json
 codex plugin add dev-mgmt@fallingnight-tools --json
 codex plugin list --marketplace fallingnight-tools --json
 ```
 
-保留解压目录供后续升级使用。安装后用回执中的 `installedPath` 找到 `bin/dev-mgmt`（Windows 为 `bin/dev-mgmt.exe`），运行 `doctor` 自检。直接登记未构建的 GitHub 源码会缺少本地程序。
+升级旧版独立市场安装时先按[迁移步骤](INSTALL.md#从-v010-或-v011-独立市场迁移)核对原登记和备份。安装后在回执 `installedPath` 下运行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。重新加载后检查 `dev-mgmt:workspace`。安装与升级均不会初始化项目。
 
 [接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
@@ -70,7 +72,8 @@ codex plugin list --marketplace fallingnight-tools --json
     ├── acceptance/         批次清单和分项结果
     ├── issues/             问题记录及工单草稿
     ├── artifacts/          成果索引和基准样本
-    ├── local/              本机会话、身份绑定、连接和可选凭据
+    ├── cache/              临时文件、下载和依赖缓存
+    ├── local/              本机身份、连接、凭据、日志和持久数据
     └── state/              预览、服务、占用和恢复记录
 ```
 
@@ -93,6 +96,23 @@ codex plugin list --marketplace fallingnight-tools --json
 例如，第一次调研标书导出时，`research write` 会创建 `docs/research/标书导出/调研.md`。需要记录复现步骤时补充 `技术验证.md`，有附件时再建 `assets/`。其他分类由 Agent 保存实际文档或按确认清单迁移时创建，已有的项目分类也可以继续使用。
 
 业务仓库里已经随代码维护的正式说明保留原位，在导航页引用。外部资料放在 `references/`，任务进度记录到 `.dev-mgmt/tasks/`，实际生成的验收样本和报告放在 `artifacts/`。例如，评分表应显示哪些字段写入验收标准，导出的评分表原件作为验收成果保留。
+
+### 临时文件、依赖与本地数据
+
+已初始化的项目把 Agent 和项目脚本产生的文件集中在工作区内。插件调用已登记的运维脚本时会注入以下路径。Agent 直接运行开发、构建或测试命令时，先用 `dev-mgmt workspace env` 读取 `data.env`，只在相应子进程中合并这组变量，工作目录选当前任务工作树或明确的项目目录。
+
+| 内容 | 默认位置 | 使用方式 |
+| --- | --- | --- |
+| 临时文件 | `.dev-mgmt/cache/tmp/` | `TEMP`、`TMP`、`TMPDIR` |
+| 临时下载和解压 | `.dev-mgmt/cache/downloads/` | `DEV_MGMT_DOWNLOAD_DIR` |
+| 包管理器缓存 | `.dev-mgmt/cache/packages/` | pnpm、npm、Yarn、pip、uv、Go、NuGet 分开保存 |
+| 应用缓存 | `.dev-mgmt/cache/xdg/` | `XDG_CACHE_HOME` |
+| 本地数据库和持久数据 | `.dev-mgmt/local/data/<运行方案>/<服务>/` | 服务配置显式使用 `DEV_MGMT_DATA_DIR` |
+| 本地日志 | `.dev-mgmt/local/logs/<运行方案>/<服务>/` | 脚本使用 `DEV_MGMT_LOG_DIR` |
+
+例如 `workspace env` 输入 `{"profile":"local","service":"orders"}`，订单服务可将 SQLite 文件放到 `DEV_MGMT_DATA_DIR` 下，重启时复用原路径。不指定服务时省略最后一级，运行方案默认取工作区配置。要保留的交付件和验收样本继续归入 `artifacts/`。
+
+不要在盘符根目录、用户目录或原仓库中散放项目文件。数据库与日志独立于可重建缓存，清理缓存或回收任务不能删除持久数据。用户明确指定外部目标时遵循该指令，只改变对应输出。Docker 自行管理的镜像、容器和卷保持原设置。配置写死路径或不读取环境变量的工具需要在调用时明确传参，详见[运维脚本约定](plugins/dev-mgmt/skills/workspace/references/operations.md#项目文件落点)。
 
 ### 运行约定
 
@@ -129,11 +149,15 @@ go test ./internal/dm -count=1 -timeout=30m -run 'ProcessExit|ForcedTermination|
 
 ### 构建和验证原生插件
 
-`go run ./cmd/release` 在 `dist/` 输出六个市场 ZIP 和一份 `SHA256SUMS`，并在 `plugins/dev-mgmt/bin/` 写入当前平台的开发程序。这些产物均不纳入 Git。构建器只打包明确列出的文件，核对平台、插件版本、市场索引、归档内容和执行权限。此命令仅生成本地文件。
+开发仓库沿用 `plugins/dev-mgmt/` 和仓库市场清单。`go run ./cmd/release` 在 `dist/` 生成六个个人安装包和 `SHA256SUMS`，并在 `plugins/dev-mgmt/bin/` 写入当前平台的开发程序。构建器仅打包允许的文件，转换个人目录和清单路径，核对平台、版本、内容及执行权限。构建不会写入用户的插件目录或发布到远端。
 
-正式发布前先构建，再设置环境变量 `DEV_MGMT_TEST_CODEX=1` 并运行 `go test ./cmd/release -run '^TestActualCodex
+正式发布前先构建，再设置环境变量 `DEV_MGMT_TEST_CODEX=1` 并运行以下测试。
 
-第三方依赖许可见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。 -count=1 -v`。测试使用临时用户目录和 `CODEX_HOME`，从本机平台 ZIP 两次登记并安装，验证插件列表、缓存程序、图标、Skill 及卸载后的数据保留，不发起模型请求。要复验下载的同一份发行包，可将 `DEV_MGMT_TEST_DIST` 指向包含对应 ZIP 和 `SHA256SUMS` 的绝对路径，保留同一次构建产生的本机程序用于逐字节比对。
+```sh
+go test ./cmd/release -run '^TestActualCodex$' -count=1 -v
+```
+
+测试使用隔离的用户目录和 `CODEX_HOME`，分别验证空白个人清单与已有其他插件的清单，覆盖自动发现、重复安装、启用、缓存、图标、Skill、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
 
 发布新版本时同步更新 CLI、插件清单和安装指南。用通过验证的提交创建版本标签，将六个 ZIP 和 `SHA256SUMS` 作为同一 GitHub Release 的附件。
 

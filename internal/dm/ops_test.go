@@ -37,6 +37,8 @@ func mockService() error {
 	scenario := string(raw)
 	if in.Action == "probe" {
 		switch scenario {
+		case "workspace outputs":
+			return mockProjectOutputs(in, enc)
 		case "bad schema":
 			return enc.Encode(Object{"unknown_field": true})
 		case "no json":

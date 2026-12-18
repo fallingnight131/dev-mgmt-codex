@@ -1,88 +1,99 @@
 # 安装开发管理插件 dev-mgmt
 
-把 [GitHub 仓库](https://github.com/fallingnight131/dev-mgmt-codex) 发给 Agent，并说明以下要求即可。
+把[仓库链接](https://github.com/fallingnight131/dev-mgmt-codex)发给 Agent，附上这句话即可。
 
-> 请按 INSTALL.md 为当前用户安装并验证 dev-mgmt。使用对应平台的正式发行包，暂不初始化项目。
+> 请按 INSTALL.md 为当前用户安装或升级 dev-mgmt，使用最新正式版，保留其他插件和项目数据。完成后验证插件，暂不初始化项目。
 
-插件使用 Codex 原生的本地插件市场。发行包包含 Skill、图标、操作指引和对应系统的 CLI。使用发行包只需要支持插件管理的 Codex CLI、Git 和解压工具，无需安装 Go 或启动 MCP 服务。安装成功后保留解压目录，Codex 将它作为本地市场来源。
+安装采用 [Codex 个人插件布局](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)。需要支持插件管理的 Codex、Git 和解压工具。发行包包含当前平台的程序，不需要 Go、MCP 或独立安装器。
 
-## 1. 确认目标和已有安装
+## 1. 确认用户目录与已有插件
 
-在项目以外的普通用户目录执行。检查 `git --version`、`codex plugin --help` 和 `codex plugin marketplace --help`，确认支持下文命令。用 `codex plugin marketplace list --json` 查找 `fallingnight-tools`，记录已有的 `root`。
+`~` 指用户主目录，在 PowerShell 和常见 Shell 中可以用 `$HOME`。先确认当前用户、Codex 配置和实际路径。自定义 `CODEX_HOME` 时核对客户端实际发现的市场和安装回执，避免猜测缓存路径。
 
-- 首次安装建议把市场根目录固定为 `~/.local/share/dev-mgmt/marketplace`。Windows 的 `~` 对应当前用户目录。不要解压到业务仓库、临时目录或 Codex 缓存中。
-- 已有本市场时，使用 `codex plugin list --marketplace fallingnight-tools --json` 查看插件、版本及来源。来源正确且版本一致时，先做第 4 步的自检，已经可用就结束。
-- 同名市场指向其他项目、已有同名插件来自其他来源，或目的目录已有不明内容时，保留原文件和登记，向用户说明冲突。不要自动移除市场、改写个人插件清单或覆盖用户目录。
-- 如曾用试验版安装器登记过插件，先查清旧来源。经用户同意才移除旧插件及其专属登记，保留其他条目、用户数据和备份。
+| 位置 | 用途 |
+| --- | --- |
+| `~/.agents/plugins/marketplace.json` | 个人市场共享清单，已有文件只合并目标条目 |
+| `~/.codex/plugins/dev-mgmt/` | 本插件的稳定来源，包含 `plugin.json`、`skills/` 和 `bin/` |
+| `~/.codex/plugins/cache/` | Codex 管理的安装副本，勿手动修改、复制或清空 |
 
-## 2. 选择并校验发行包
+在源码仓库之外的普通目录中运行以下检查。同名仓库市场可能影响发现结果。
 
-从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 选择平台 ZIP，同时下载同一版本的 `SHA256SUMS`。已下载文件时直接核对。下表以 [v0.1.1](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.1) 为例。GitHub 自动生成的 Source code 压缩包不含编译好的程序。
+```sh
+git --version
+codex plugin --help
+codex plugin marketplace --help
+codex plugin marketplace list --json
+```
+
+- 读取个人清单，记录市场名、已有插件和各自来源。对相关市场运行 `codex plugin list --marketplace "<实际市场名>" --json`，记录已安装项、版本和启用状态。保留其他插件的配置、清单条目与源文件。
+- 已有个人安装且版本一致时先做第 5 步，验证通过即结束。旧版独立市场安装先读第 4 步的迁移说明。
+- 修改前将原清单、旧插件目录及相关登记信息备份到用户私有位置。遇到无法解析的清单、重复条目、未知同名目录、其他来源的同名插件、路径穿过链接或用户文件有未核实的修改时，保留原状，先核对归属。
+
+## 2. 下载并验证正式版
+
+从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应的 ZIP 和同一版本的 `SHA256SUMS`。下表以 [v0.1.2](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.2) 为例。GitHub 的 Source code 压缩包没有编译好的程序。开发仓库的 `plugins/dev-mgmt/` 布局只用于源码开发和构建。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.1.1_windows_amd64.zip` | `dev-mgmt_0.1.1_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.1.1_darwin_amd64.zip` | `dev-mgmt_0.1.1_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.1.1_linux_amd64.zip` | `dev-mgmt_0.1.1_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.1.2_windows_amd64.zip` | `dev-mgmt_0.1.2_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.1.2_darwin_amd64.zip` | `dev-mgmt_0.1.2_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.1.2_linux_amd64.zip` | `dev-mgmt_0.1.2_linux_arm64.zip` |
 
-Windows 可用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 查看系统架构，macOS 与 Linux 可用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
-
-1. 核对仓库名 `fallingnight131/dev-mgmt-codex`、发布标签和文件名。按完整文件名匹配校验清单中的唯一一行。
-2. 在 Windows 用 `Get-FileHash -Algorithm SHA256`，macOS 用 `shasum -a 256`，Linux 用 `sha256sum` 计算所选 ZIP 的摘要。清单缺失、下载失败或摘要不一致时停止。校验值用于检查完整性，仍应核实发布来源。
-3. 解压到新的空目录，保留隐藏目录 `.agents` 和程序的执行权限。核实以下结构后把整个目录放到第 1 步选定的稳定路径。以下路径均相对于市场根目录。
+1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
+2. 核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算 ZIP 的摘要，要求校验清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
+3. 解压到新的空暂存目录，保留隐藏目录和程序执行位。**不要直接解压到用户主目录**，这会覆盖共享清单和同名文件。拒绝越界路径、链接和重复条目。核对清单版本、程序与平台，运行包内程序的 `doctor`。仅当解压工具丢失执行位时，给已校验的 macOS 或 Linux 程序补上执行权限。
 
 ```text
-.agents/plugins/marketplace.json
-plugins/dev-mgmt/
-├── plugin.json
-├── bin/dev-mgmt              # Windows 为 dev-mgmt.exe
-└── skills/workspace/
-    ├── SKILL.md
-    ├── agents/
-    ├── assets/
-    └── references/
+发行包/
+├── .agents/plugins/marketplace.json    个人清单模板
+├── .codex/plugins/dev-mgmt/
+│   ├── plugin.json
+│   ├── bin/dev-mgmt                   Windows 为 dev-mgmt.exe
+│   └── skills/workspace/
+│       ├── SKILL.md
+│       ├── agents/
+│       ├── assets/
+│       └── references/
+├── README.md
+├── INSTALL.md
+└── THIRD_PARTY_NOTICES.txt
 ```
 
-确保 `plugin.json` 版本与发行版一致，市场中的 `source.path` 指向 `./plugins/dev-mgmt`。macOS 或 Linux 解压工具若未保留权限，只对已核验的 `plugins/dev-mgmt/bin/dev-mgmt` 恢复执行位，遵守系统安全提示。
+## 3. 放置插件并合并清单
 
-## 3. 用 Codex 安装
+1. 只将发行包中的 `.codex/plugins/dev-mgmt/` 完整放到 `~/.codex/plugins/dev-mgmt/`。升级时先检查旧版来源、备份并整体替换这一层目录，避免新旧文件混用。不要覆盖整个 `.codex/`、`plugins/` 或 `.agents/`。
+2. 个人清单不存在时，创建缺少的父目录，将包内 `.agents/plugins/marketplace.json` 作为初始清单。模板的市场名为 `fallingnight-tools`。
+3. 个人清单已存在时，沿用原来的顶层 `name`、展示信息、其他字段和插件顺序。只取模板中名为 `dev-mgmt` 的条目，缺少时追加，已确认是同一来源时仅更新本插件所需字段。保留用户策略和扩展字段，不重复添加。清单中的 `source.source` 为 `local`，`source.path` 为 `./.codex/plugins/dev-mgmt`，相对于个人市场根目录 `~` 解析。
+4. 先序列化为 UTF-8 JSON 并校验，复核其他条目未变。写回前校验原文件仍与读入版本一致，发现变化先重新读取合并。使用同目录临时文件原子替换，保留权限。不要直接编辑 Codex 的 `config.toml`。
 
-以下命令适用于 PowerShell 和 Shell。第一条命令使用**同时包含 `.agents` 和 `plugins` 的目录**。选择其他位置时换成实际的绝对路径。GitHub 在此流程中只用于分发文件。
+## 4. 让 Codex 安装
+
+Codex 可自动发现个人清单。用 `codex plugin marketplace list --json` 确认目标市场唯一且 `root` 为用户主目录。无须把主目录再次登记为独立市场。未发现时先核对清单、当前用户与版本，再刷新或重启客户端。
+
+首次采用随包模板时运行下列命令。共用清单请将两处 `fallingnight-tools` 换成清单中实际的 `name`。
 
 ```sh
-codex plugin marketplace add "$HOME/.local/share/dev-mgmt/marketplace" --json
 codex plugin add dev-mgmt@fallingnight-tools --json
 codex plugin list --marketplace fallingnight-tools --json
 ```
 
-检查每条命令的退出码和 JSON。登记结果的 `marketplaceName` 应为 `fallingnight-tools`，`installedRoot` 应为核验过的市场根目录。安装结果的 `pluginId` 应为 `dev-mgmt@fallingnight-tools`，记下 `installedPath`。仅查询这个市场，避免其他市场响应慢导致误判。
+核对退出码、返回的 `pluginId` 和 `installedPath`。列表可包含其他插件，只要求目标插件恰有一个已安装条目，来源指向本机个人插件目录，版本正确，`installed` 与 `enabled` 均为 `true`。
 
-## 4. 验证后交付
+### 从 v0.1.0 或 v0.1.1 独立市场迁移
 
-- 列表中应当只有一个对应的安装条目，`installed` 和 `enabled` 均为 `true`。检查版本和来源目录。
-- 使用安装回执中 `installedPath` 下的 `bin/dev-mgmt`（Windows 为 `bin/dev-mgmt.exe`）运行 `doctor`。在普通目录里检查退出码、`ok`、`version` 和 Git 版本。`initialized: false` 表示该目录尚未接管，属于正常结果。
-- 重新加载插件或使用新会话确认 `dev-mgmt:workspace` 可用。必要时用 Codex 的 `skills/list` 查询。无法验证的项目需如实说明。
-- 向用户报告已安装版本、来源、验证结果和待处理问题。用户单独要求接管项目时，才进入工作区初始化流程。
+旧版一般登记在 `~/.local/share/dev-mgmt/marketplace`。以实际登记和清单为准。只在用户要求迁移或升级该插件时处理。
 
-## 升级与回退
+- 确认旧源确实属于本插件，备份并记录原路径、市场名、清单及启用状态。先在暂存目录验证新版。若旧市场与新个人市场同名，确认旧源为只含本插件的独立本地市场后，在启用个人清单**之前**用 `codex plugin marketplace remove fallingnight-tools --json` 解除该旧登记。保留旧源供回退。不要对个人市场或共用市场执行此命令。
+- 继续第 3、4 步。新旧市场同名时，插件 ID 保持不变。已有个人市场使用不同名称时，用其实际名称安装，核对旧 ID 的项目级引用。验证新安装后只处理已确认的旧版插件和专属登记，避免两个 ID 同时生效。其他插件共用旧源时保留整个市场。发现来源冲突或无法单独处理时，先向用户说明影响。
+- 用户要求保留的文件、项目记忆、身份、业务仓库和其他插件不随迁移移动。完成验证后可将本插件的旧独立源归入私有备份。未经授权不删除旧文件。
 
-用户要求升级时，先确认已有市场确实属于本插件。将新版本解压到独立目录，完成校验并运行其中的 `doctor`。确认相关命令与监听进程已结束，备份当前市场目录，用完整新目录替换原路径下的内容。保持市场根路径不变，不把新文件覆盖混入旧目录。再执行第 3、4 步，确认新版本已进入缓存。
+## 5. 验证、升级与回退
 
-Windows 上快速重复安装时，若 Codex 明确报告 `failed to back up plugin cache entry` 和 `os error 5`，可能有进程仍占用旧缓存。先检查目标市场的安装状态，确认相关命令、监听和会话已退出。需要重装时稍候再试，最多重试两次。仍失败时保留原目录并报告错误，不自行强制终止进程或删除缓存。
+- 使用安装回执中的 `installedPath` 运行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。检查退出码、`ok`、`version` 和 Git 版本。普通目录显示 `initialized: false` 正常。
+- 新会话或刷新后的 `skills/list` 应发现唯一启用的 `dev-mgmt:workspace`，来源和图标位于已安装的副本内。对照迁移前清单，确认其他插件的来源、文件、版本和启用状态未变。报告当前版本、路径和验证结果。
+- 后续升级替换个人插件目录并合并本插件条目，然后重新执行第 4、5 步。`marketplace upgrade` 不负责更新本地 ZIP。Windows 快速重复安装若报告 `failed to back up plugin cache entry` 和 `os error 5`，先检查本插件是否被占用，稍候再重试，最多两次。不要强制结束其他程序。
+- 升级失败时，只回退本次触及的文件和登记。复核备份及期间的用户修改，保留新增内容。恢复旧目录和本插件原条目，必要时用 `codex plugin marketplace add "<旧独立市场绝对路径>" --json` 恢复原先的独立来源，按原 ID 重新安装并复核。不清空整个个人清单或缓存。
 
-本地目录市场的升级需要更换发行包。`codex plugin marketplace upgrade` 用于刷新 Git 来源，不能替本地目录下载 ZIP。若升级失败，保留失败信息和原包，恢复旧目录到原路径，重新添加插件并核对版本。不要修改 Codex 的缓存来恢复插件。
+## 6. 卸载
 
-## 卸载
-
-仅在用户要求时执行，先结束相关命令和监听进程。
-
-```sh
-codex plugin remove dev-mgmt@fallingnight-tools --json
-codex plugin list --marketplace fallingnight-tools --json
-```
-
-确认已安装列表中没有该插件。若用户也要取消市场登记，并确认没有其他插件共用该来源，再运行 `codex plugin marketplace remove fallingnight-tools --json`。市场源目录仍留在本机。卸载不应清理项目工作区、任务、记忆、身份库、秘密或其他插件。
-
-## 从源码开发
-
-只有开发者需要 Go 1.26 或更高版本。在源码仓库根目录运行 `go run ./cmd/release`，生成 `dist/` 下的六个完整市场 ZIP 和 `SHA256SUMS`，再按第 2 步开始验证。也可以在构建成功后用当前仓库作为开发用的本地市场。开发目录和正式包使用同一市场名，测试时请使用隔离的用户目录。直接登记未经构建的源码目录会缺少 `bin` 中的 CLI。
+仅在用户明确要求时，按实际市场名执行 `codex plugin remove dev-mgmt@fallingnight-tools --json`，再用 `codex plugin list --marketplace fallingnight-tools --json` 核实。原生卸载可保留个人清单与源文件。如果用户还要求移除源文件，只处理清单里的本插件条目和确认归属的 `~/.codex/plugins/dev-mgmt/`，保留其他插件、个人清单、工作区、身份和本机数据。

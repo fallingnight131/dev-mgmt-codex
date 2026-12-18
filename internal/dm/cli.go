@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.1.1"
+const Version = "0.1.2"
 
 type Object = map[string]any
 type empty struct{}
@@ -120,6 +120,7 @@ var actions = map[string]handler{
 	"task resume":        command(resumeTree),
 	"task show":          command(showTask),
 	"task snapshot":      command(snapshotTask),
+	"workspace env":      command(workspaceEnv),
 }
 
 func Main(args []string, stdin io.Reader, out io.Writer) int {

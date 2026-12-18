@@ -189,6 +189,8 @@ const instructions = `
 
 本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml 和 .dev-mgmt/repositories.yaml，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
 
+项目运行、安装依赖和测试前，用 dev-mgmt workspace env 取得子进程路径。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储，用户明确指定外部输出时遵从该路径。不要把项目文件散落在盘符根目录或用户目录。
+
 新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时先建议归入未完结任务或另建任务，弹框确认后再处理。提交用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
 <!-- /dev-mgmt:workspace -->
 `

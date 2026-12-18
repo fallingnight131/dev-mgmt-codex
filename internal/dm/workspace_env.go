@@ -1,0 +1,76 @@
+package dm
+
+import "os"
+
+type envArgs struct {
+	Profile string `json:"profile"`
+	Service string `json:"service"`
+}
+
+// workspace env returns only an overlay for an agent's child process. Never
+// return the inherited environment: it can contain credentials.
+func workspaceEnv(w *workspace, in envArgs) (any, error) {
+	if err := member(w); err != nil {
+		return nil, err
+	}
+	env, err := w.projectEnv(in.Profile, in.Service)
+	if err != nil {
+		return nil, err
+	}
+	return Object{"root": w.Root, "env": env}, nil
+}
+
+// Keep recreatable caches separate from persistent service data. Directories
+// specific to a package manager are created by that tool on first use.
+func (w *workspace) projectEnv(profile, service string) (map[string]string, error) {
+	if profile == "" {
+		profile = w.Config.Operations.Default
+	}
+	if err := valid(profile); err != nil {
+		return nil, err
+	}
+	scope := profile
+	if service != "" {
+		if err := valid(service); err != nil {
+			return nil, err
+		}
+		scope += "/" + service
+	}
+	env := map[string]string{"DEV_MGMT_ROOT": w.Root}
+	for _, dir := range []struct {
+		key, path string
+		create    bool
+	}{
+		{"DEV_MGMT_TMP_DIR", "cache/tmp", true},
+		{"DEV_MGMT_DOWNLOAD_DIR", "cache/downloads", true},
+		{"DEV_MGMT_CACHE_DIR", "cache/packages", true},
+		{"DEV_MGMT_DATA_DIR", "local/data/" + scope, true},
+		{"DEV_MGMT_LOG_DIR", "local/logs/" + scope, true},
+		{"pnpm_config_store_dir", "cache/packages/pnpm/store", false},
+		{"pnpm_config_cache_dir", "cache/packages/pnpm/cache", false},
+		{"pnpm_config_state_dir", "cache/packages/pnpm/state", false},
+		{"npm_config_cache", "cache/packages/npm", false},
+		{"YARN_CACHE_FOLDER", "cache/packages/yarn", false},
+		{"PIP_CACHE_DIR", "cache/packages/pip", false},
+		{"UV_CACHE_DIR", "cache/packages/uv", false},
+		{"GOCACHE", "cache/packages/go/build", false},
+		{"GOMODCACHE", "cache/packages/go/mod", false},
+		{"NUGET_PACKAGES", "cache/packages/nuget", false},
+		{"XDG_CACHE_HOME", "cache/xdg", false},
+	} {
+		p, err := w.db(dir.path)
+		if err != nil {
+			return nil, err
+		}
+		if dir.create || exists(p) {
+			if err := os.MkdirAll(p, 0700); err != nil {
+				return nil, err
+			}
+		}
+		env[dir.key] = p
+	}
+	for _, key := range []string{"TEMP", "TMP", "TMPDIR"} {
+		env[key] = env["DEV_MGMT_TMP_DIR"]
+	}
+	return env, nil
+}

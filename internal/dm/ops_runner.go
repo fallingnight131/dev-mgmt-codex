@@ -107,14 +107,21 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = w.Root
+	projectEnv, e := w.projectEnv(input.Profile, input.Service)
+	if e != nil {
+		return e
+	}
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(name) {
-		case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "TMPDIR", "TEMP", "TMP", "USER", "USERNAME", "LANG", "LC_ALL", "SSH_AUTH_SOCK", "DOCKER_HOST", "DOCKER_CONTEXT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_ALLOW_PROTOCOL":
+		case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "USER", "USERNAME", "LANG", "LC_ALL", "SSH_AUTH_SOCK", "DOCKER_HOST", "DOCKER_CONTEXT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_ALLOW_PROTOCOL":
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "DEV_MGMT_ROOT="+w.Root, "GIT_TERMINAL_PROMPT=0")
+	for key, value := range projectEnv {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	data, e := json.Marshal(input)
 	if e != nil {
 		return errors.New("脚本输入无效")

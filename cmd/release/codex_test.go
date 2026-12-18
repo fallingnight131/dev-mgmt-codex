@@ -20,8 +20,6 @@ import (
 	"github.com/fallingnight131/dev-mgmt-codex/internal/dm"
 )
 
-const pluginID = "dev-mgmt@" + marketName
-
 func readFile(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(name)
@@ -90,7 +88,7 @@ func runJSON(t *testing.T, cwd string, result any, exe string, args ...string) {
 		// Windows can briefly hold the cache after doctor or skills/list.
 		// Retry only the native add failure before Codex replaced that cache.
 		if attempt < 2 && runtime.GOOS == "windows" && exe == "codex" &&
-			len(args) == 4 && args[0] == "plugin" && args[1] == "add" && args[2] == pluginID &&
+			len(args) == 4 && args[0] == "plugin" && args[1] == "add" && strings.HasPrefix(args[2], "dev-mgmt@") &&
 			bytes.Contains(exit.Stderr, []byte("failed to back up plugin cache entry")) &&
 			bytes.Contains(exit.Stderr, []byte("(os error 5)")) {
 			t.Logf("Windows denied cache backup, retrying native add (%d/2)", attempt+1)
@@ -105,12 +103,21 @@ func TestActualCodex(t *testing.T) {
 	if os.Getenv("DEV_MGMT_TEST_CODEX") != "1" {
 		t.Skip("opt in after building the platform archives")
 	}
+	for _, market := range []string{marketName, "shared-personal"} {
+		t.Run(market, func(t *testing.T) { testPersonalInstall(t, market) })
+	}
+}
+
+// Emulate the documented file operations in a disposable profile. The released
+// plugin itself never installs software or edits a user's marketplace.
+func testPersonalInstall(t *testing.T, market string) {
 	root := t.TempDir()
-	source := filepath.Join(root, "marketplace with spaces")
+	source := filepath.Join(root, "release with spaces")
 	target := platform{runtime.GOOS, runtime.GOARCH}
 	unpackForCodex(t, source, target)
-	profile, home, client := filepath.Join(root, "profile"), filepath.Join(root, "isolated codex"), filepath.Join(root, "project")
-	for _, dir := range []string{profile, home, client} {
+	profile, client := filepath.Join(root, "test user"), filepath.Join(root, "project")
+	home := filepath.Join(profile, ".codex")
+	for _, dir := range []string{home, client} {
 		must(t, os.MkdirAll(dir, 0700))
 	}
 	for key, val := range map[string]string{
@@ -124,30 +131,65 @@ func TestActualCodex(t *testing.T) {
 		must(t, os.Unsetenv(key))
 	}
 	catalog := filepath.Join(profile, catalogPath)
-	unrelated := []byte(`{"name":"other","plugins":[]}`)
-	storeFile(t, catalog, unrelated)
-	for i := 1; i <= 2; i++ {
-		var market struct{ MarketplaceName, InstalledRoot string }
-		runJSON(t, client, &market, "codex", "plugin", "marketplace", "add", source, "--json")
-		if market.MarketplaceName != marketName {
-			t.Fatal("wrong marketplace")
+	template := readFile(t, filepath.Join(source, catalogPath))
+	pluginID := "dev-mgmt@" + market
+	shared := market != marketName
+	var otherVersion, otherCache string
+	other := filepath.Join(home, "plugins", "other", "plugin.json")
+	otherBytes := []byte(`{"name":"other","version":"1.0.0","description":"Test plugin"}`)
+	if shared {
+		// A pre-existing personal catalog owns the marketplace ID and UI fields.
+		storeFile(t, other, otherBytes)
+		storeFile(t, filepath.Join(filepath.Dir(other), "skills", "sample", "SKILL.md"), []byte("---\nname: sample\ndescription: Test skill\n---\n\nTest fixture.\n"))
+		initial := []byte(`{"name":"shared-personal","interface":{"displayName":"My tools"},"plugins":[{"name":"other","source":{"source":"local","path":"./.codex/plugins/other"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]}`)
+		storeFile(t, catalog, initial)
+		var receipt struct{ PluginID, Version, InstalledPath string }
+		runJSON(t, client, &receipt, "codex", "plugin", "add", "other@"+market, "--json")
+		if receipt.PluginID != "other@"+market || receipt.Version == "" {
+			t.Fatal("existing plugin missing")
 		}
-		sameFile(t, market.InstalledRoot, source)
+		otherVersion, otherCache = receipt.Version, filepath.Join(receipt.InstalledPath, "plugin.json")
+		var current, addition map[string]json.RawMessage
+		must(t, json.Unmarshal(readFile(t, catalog), &current))
+		must(t, json.Unmarshal(template, &addition))
+		var oldEntries, newEntries []json.RawMessage
+		must(t, json.Unmarshal(current["plugins"], &oldEntries))
+		must(t, json.Unmarshal(addition["plugins"], &newEntries))
+		var err error
+		current["plugins"], err = json.Marshal(append(oldEntries, newEntries...))
+		must(t, err)
+		template, err = json.Marshal(current)
+		must(t, err)
+	}
+	dest := filepath.Join(profile, personalDir)
+	must(t, os.MkdirAll(filepath.Dir(dest), 0700))
+	must(t, os.Rename(filepath.Join(source, personalDir), dest))
+	storeFile(t, catalog, template)
+	var listing struct{ Marketplaces []struct{ Name, Root string } }
+	runJSON(t, client, &listing, "codex", "plugin", "marketplace", "list", "--json")
+	found := 0
+	for _, m := range listing.Marketplaces {
+		if m.Name == market {
+			sameFile(t, m.Root, profile)
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatal("personal catalog not discovered automatically")
+	}
+
+	for i := 1; i <= 2; i++ {
 		var installed struct{ PluginID, InstalledPath string }
 		runJSON(t, client, &installed, "codex", "plugin", "add", pluginID, "--json")
 		cache := installed.InstalledPath
 		if installed.PluginID != pluginID || !filepath.IsAbs(cache) {
-			t.Fatalf("unexpected plugin %q at %q", installed.PluginID, cache)
+			t.Fatalf("unexpected install receipt: %+v", installed)
 		}
-		// Codex expands Windows short paths (e.g. USERNA~1) in its receipt.
-		// Compare the actual cache directory, independent of its spelling.
-		sameFile(t, filepath.Dir(cache), filepath.Join(home, "plugins", "cache", marketName, "dev-mgmt"))
-		if !enabled(t, client) {
-			t.Fatal("plugin not enabled")
-		}
+		sameFile(t, filepath.Dir(cache), filepath.Join(home, "plugins", "cache", market, "dev-mgmt"))
+		checkPersonalPlugins(t, client, market, dest, true, otherVersion)
 		for _, name := range append([]string{target.binaryPath()}, bundlePaths...) {
 			if sub, ok := strings.CutPrefix(name, pluginDir); ok {
-				if !bytes.Equal(readFile(t, filepath.Join(cache, sub)), readFile(t, filepath.Join(source, name))) {
+				if !bytes.Equal(readFile(t, filepath.Join(cache, sub)), readFile(t, filepath.Join(dest, sub))) {
 					t.Fatalf("stale cache file %s", name)
 				}
 			}
@@ -164,46 +206,63 @@ func TestActualCodex(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(client, ".dev-mgmt")); !os.IsNotExist(err) {
 			t.Fatal("installation changed the project")
 		}
-		verifyDiscovery(t, client, cache)
-		t.Logf("pass %d: verified native install, scoped listing, cached files, doctor and skills/list", i)
+		verifyDiscovery(t, client, cache, pluginID)
+		t.Logf("pass %d: verified personal source, plugin cache, doctor and skills/list", i)
 	}
 	memory := filepath.Join(client, ".dev-mgmt", "memory", "test.md")
 	storeFile(t, memory, []byte("preserve"))
 	var removed struct{ PluginID string }
 	runJSON(t, client, &removed, "codex", "plugin", "remove", pluginID, "--json")
-	if removed.PluginID != pluginID || enabled(t, client) {
-		t.Fatal("plugin still installed")
+	if removed.PluginID != pluginID {
+		t.Fatal("wrong plugin removed")
 	}
-	var market struct{ MarketplaceName string }
-	runJSON(t, client, &market, "codex", "plugin", "marketplace", "remove", marketName, "--json")
-	if market.MarketplaceName != marketName || !bytes.Equal(readFile(t, catalog), unrelated) || string(readFile(t, memory)) != "preserve" {
-		t.Fatal("unexpected marketplace removal or user data changes")
+	checkPersonalPlugins(t, client, market, dest, false, otherVersion)
+	if !bytes.Equal(readFile(t, catalog), template) || string(readFile(t, memory)) != "preserve" ||
+		shared && (!bytes.Equal(readFile(t, other), otherBytes) || !bytes.Equal(readFile(t, otherCache), otherBytes)) {
+		t.Fatal("personal catalog, other plugin or project memory changed")
 	}
-	_, err := loadBundle(source)
-	must(t, err)
-	t.Log("native uninstall retained the marketplace files, personal catalog and project memory")
+	readFile(t, filepath.Join(dest, "plugin.json"))
+	t.Log("native uninstall preserved sources, personal catalog, other plugins and project memory")
 }
 
-func enabled(t *testing.T, client string) bool {
+func checkPersonalPlugins(t *testing.T, client, market, dest string, wantDev bool, otherVersion string) {
 	t.Helper()
 	var list struct {
 		Installed []struct {
 			PluginID, Version  string
 			Enabled, Installed bool
+			Source             struct{ Path string }
 		}
 	}
-	runJSON(t, client, &list, "codex", "plugin", "list", "--marketplace", marketName, "--json")
-	if len(list.Installed) == 0 {
-		return false
+	runJSON(t, client, &list, "codex", "plugin", "list", "--marketplace", market, "--json")
+	var dev, other int
+	for _, item := range list.Installed {
+		if !item.Enabled || !item.Installed {
+			t.Fatal("plugin disabled unexpectedly", item.PluginID)
+		}
+		switch item.PluginID {
+		case "dev-mgmt@" + market:
+			if item.Version != dm.Version {
+				t.Fatal("wrong installed version")
+			}
+			sameFile(t, item.Source.Path, dest)
+			dev++
+		case "other@" + market:
+			if item.Version != otherVersion {
+				t.Fatal("existing plugin version changed")
+			}
+			sameFile(t, item.Source.Path, filepath.Join(filepath.Dir(dest), "other"))
+			other++
+		default:
+			t.Fatal("unexpected plugin", item.PluginID)
+		}
 	}
-	item := list.Installed[0]
-	if len(list.Installed) != 1 || item.PluginID != pluginID || !item.Installed || !item.Enabled || item.Version != dm.Version {
-		t.Fatal("unexpected installation state")
+	if (dev == 1) != wantDev || dev > 1 || (other == 1) != (otherVersion != "") || other > 1 {
+		t.Fatalf("unexpected installation state: dev-mgmt=%d other=%d", dev, other)
 	}
-	return true
 }
 
-func verifyDiscovery(t *testing.T, client, cache string) {
+func verifyDiscovery(t *testing.T, client, cache, pluginID string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
