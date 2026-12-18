@@ -29,7 +29,10 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 	if !w.initialized() {
 		return nil, errors.New("NOT_INITIALIZED")
 	}
-	if e := w.require("operations", "primary"); e != nil {
+	if e := w.guardRotation("preview watch"); e != nil {
+		return nil, e
+	}
+	if e := w.runtimeOwner(); e != nil {
 		return nil, e
 	}
 	unlock, e := w.lock("preview-watch")
@@ -77,7 +80,7 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 		if e = w.readConfig(); e != nil {
 			return e
 		}
-		if e = w.require("operations", "primary"); e != nil {
+		if e = w.runningWatchOwner(); e != nil {
 			return e
 		}
 		if !w.Config.Preview.Refresh || !w.Config.Preview.Watch {
@@ -171,7 +174,7 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 	}
 }
 func stopWatch(w *workspace, a byID) (any, error) {
-	if e := w.require("operations", "primary"); e != nil {
+	if e := w.runtimeOwner(); e != nil {
 		return nil, e
 	}
 	var s watcherState

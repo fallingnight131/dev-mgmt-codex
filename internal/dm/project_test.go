@@ -41,6 +41,7 @@ func TestProjectPreview(t *testing.T) {
 		"README.md", "INSTALL.md", ".agents/plugins/marketplace.json",
 		"plugins/dev-mgmt/plugin.json", "internal/dm/preview.go",
 		"plugins/dev-mgmt/skills/workspace/references/setup.md",
+		"plugins/dev-mgmt/skills/workspace/references/rotation.md",
 		"plugins/dev-mgmt/skills/workspace/assets/icon.svg",
 		"plugins/dev-mgmt/skills/workspace/assets/logo.svg",
 	} {

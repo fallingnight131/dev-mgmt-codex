@@ -123,7 +123,7 @@ type refreshArgs struct {
 }
 
 func refreshPreview(w *workspace, a refreshArgs) (any, error) {
-	if err := w.require("operations", "primary"); err != nil {
+	if err := w.runtimeOwner(); err != nil {
 		return nil, err
 	}
 	if a.Version != "" || len(a.Bases) > 0 || a.Tasks != nil {

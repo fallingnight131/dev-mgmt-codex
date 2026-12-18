@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.1.4",
-  "description": "在 Codex 中管理多仓库任务、原生 Git 工作树、共享预览、验收成果和交付。",
+  "version": "0.1.5",
+  "description": "管理多仓库开发、会话轮换与记忆交接、运维启动、共享预览、验收及交付。",
   "extensions": {
     "com.openai": {
       "interface": {
@@ -17,6 +17,46 @@
           "查看各任务的进展和当前预览版本。",
           "安排标书导出验收并保留评分表效果图。"
         ]
+      },
+      "hooks": {
+        "hooks": {
+          "UserPromptSubmit": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "\"${PLUGIN_ROOT}/bin/dev-mgmt\" hook",
+                  "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); & ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin','dev-mgmt.exe')) hook\"",
+                  "timeout": 5
+                }
+              ]
+            }
+          ],
+          "Stop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "\"${PLUGIN_ROOT}/bin/dev-mgmt\" hook",
+                  "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); & ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin','dev-mgmt.exe')) hook\"",
+                  "timeout": 5
+                }
+              ]
+            }
+          ],
+          "PostCompact": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "\"${PLUGIN_ROOT}/bin/dev-mgmt\" hook",
+                  "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); & ([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'bin','dev-mgmt.exe')) hook\"",
+                  "timeout": 5
+                }
+              ]
+            }
+          ]
+        }
       }
     }
   }

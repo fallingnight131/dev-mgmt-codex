@@ -180,7 +180,7 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 {"primary":"当前主会话ID","observed_title":"主工作会话","receipt":"填写实际回读的依据","confirm":true}
 ```
 
-2. **运维。** 查找并复用现有运维会话，先核对项目归属、绑定与职责。选 `bind` 且没有可复用的运维会话时，按用户授权使用 `create_thread` 在同一项目创建「运维管理」，沿用已有模型和推理设置。以真实 ID 调用 `session bind`。需要替换时明确核对旧 ID，传 `replace`。禁止重复创建。初始化本身不启动服务。需新建、发消息、导航或归档时遵守客户端当前的授权要求。
+2. **运维。** 查找并复用现有运维会话，先核对项目归属、绑定与职责。选 `bind` 且没有可复用的运维会话时，按用户授权使用 `create_thread` 在同一项目创建「运维管理」，沿用已有模型和推理设置。以真实 ID 调用 `session bind`。需要替换时明确核对旧 ID，传 `replace`。禁止重复创建。初始化本身不启动服务。绑定后在交付说明中明确日常“启动”会先[分派给运维管理会话](operations.md#先分派给运维管理会话)，跨会话发送另按实际授权执行。需新建、发消息、导航或归档时遵守客户端当前的授权要求。
 
 ```json
 {"session":{"id":"ops-session","role":"operations","title":"运维管理"},"confirm":true}
@@ -196,4 +196,4 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 5. **实际归档。** 查 `init sessions` 的 `history.ready_to_archive`，只处理本次授权且仍安全的会话。归档前再核实所属项目、最后一轮、关联资源及绑定。新进展需重新提取与复核。用桌面 `set_thread_archived` 对相应 ID 传 `archived: true`，用已归档列表逐一回查。沿用原 `last_turn`、`facts`、`tasks` 和安全标记，更新 `revision`，用 `session history` 登记 `archived` 和真实 `receipt`。原本已归档的会话在提取后登记 `already_archived` 与回读依据，不恢复、不重复归档。主会话、运维和仍绑定的工作会话都保留。归档不会完结任务。
 6. **收尾。** 重读 `init sessions` 和 `status`。分别报告主工作会话绑定、侧栏实际标题、运维、已提取、此次归档、原已归档、保留和阻塞数量。`needs_choices` 需补齐选择，`to_review` 需盘点核实，`blocked` 需报告原因，`ready_to_archive` 仍缺真实归档。缺少客户端工具、读写权限或回执时明确列为待处理，不伪造回执，不把 `configured` 当作完成。核对 `layout_review`、`pending_takeover` 及 `completion`，另查新旧路径、脚本和实际会话状态。
 
-新主会话接管已有项目时用 `session transfer` 输入 `{"previous":"原主会话ID","evidence":"已核实任务、预览、占用和待办","confirm":true}`。核对新绑定后再确认标题和历史处理范围。新主会话不继承旧会话的归档授权，单独交接无需重复迁移。
+已绑定的正式会话需要更替或卡死恢复时，走[会话轮换](rotation.md)，包括交接文档、写入权核验和归档回执。不要用 `session bind` 或 `session transfer` 跳过正在进行的交接。仅补录独立的主会话映射变更时用 `session transfer` 输入 `{"previous":"原主会话ID","evidence":"已核实任务、预览、占用和待办","confirm":true}`。核对新绑定后再确认标题和历史处理范围。新主会话不继承旧会话的归档授权，单独交接无需重复迁移。

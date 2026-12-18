@@ -3,5 +3,5 @@ interface:
   icon_small: "./assets/icon.svg"
   icon_large: "./assets/logo.svg"
   brand_color: "#214FEE"
-  short_description: "在当前工作区协调多仓库任务、共享预览、验收成果和交付"
+  short_description: "协调任务、运维分派、会话轮换、预览与验收交付"
   default_prompt: "使用 $workspace 盘点当前项目，先向我展示初始化方案。"

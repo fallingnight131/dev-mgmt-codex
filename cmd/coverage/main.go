@@ -32,6 +32,7 @@ var risks = []group{
 	{"Git 提交、同步和推送", "commit sync delivery"},
 	{"任务接管、工作树创建和交接", "tasks task_plan parking.reserveTask,prerequisite handover.experimentCreate"},
 	{"会话交接、消息回执和历史归档", "sessions init_sessions handover.transfer,historySession"},
+	{"会话轮换、写入权切换与运维分派", "rotation_* ops_route"},
 	{"工作树和分支回收", "close parking.parkTree,resumeTree handover.experimentClose"},
 	{"凭据读写与访问权限", "secrets privacy_*"},
 	{"部署与回退", "ops_apply ops_config ops_plan ops_runner runtime workspace_env"},

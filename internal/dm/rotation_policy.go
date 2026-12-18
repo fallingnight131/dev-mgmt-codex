@@ -1,0 +1,266 @@
+package dm
+
+import (
+	"errors"
+	"slices"
+	"strings"
+)
+
+type rotationPolicy struct {
+	Mode      string `json:"mode"`
+	Evaluate  int    `json:"evaluate_after_turns" yaml:"evaluate_after_turns"`
+	Recommend int    `json:"recommend_after_turns" yaml:"recommend_after_turns"`
+}
+type rotationConfig struct {
+	Enabled         bool           `json:"enabled"`
+	Confirm         bool           `yaml:"require_confirmation" json:"require_confirmation"`
+	Archive         bool           `yaml:"archive_after_handoff" json:"archive_after_handoff"`
+	Cooldown        int            `yaml:"reminder_cooldown_turns" json:"reminder_cooldown_turns"`
+	Primary         rotationPolicy `json:"primary"`
+	Operations      rotationPolicy `json:"operations"`
+	Development     rotationPolicy `json:"development"`
+	Research        rotationPolicy `json:"research"`
+	Review          rotationPolicy `json:"review"`
+	Troubleshooting rotationPolicy `json:"troubleshooting"`
+}
+
+func (c rotationConfig) policies() map[string]rotationPolicy {
+	return map[string]rotationPolicy{"primary": c.Primary, "operations": c.Operations, "development": c.Development, "research": c.Research, "review": c.Review, "troubleshooting": c.Troubleshooting}
+}
+func (c rotationConfig) validate() error {
+	if !c.Confirm || c.Cooldown < 1 || c.Cooldown > 1000000 {
+		return errors.New("轮换需要用户确认，提醒间隔应为 1 到 1000000 轮")
+	}
+	for _, p := range c.policies() {
+		if p.Mode == "manual" {
+			continue
+		}
+		if (p.Mode != "proactive" && p.Mode != "adaptive") || p.Evaluate < 1 || p.Recommend < p.Evaluate {
+			return errors.New("轮换策略需使用 manual，或为 proactive、adaptive 设置正数评估阈值和不低于它的提醒阈值")
+		}
+	}
+	return nil
+}
+
+// The desktop supplies completed user turns, never a transcript. Cursor CAS
+// rejects lost pages. A digest per turn also tolerates overlapping pagination.
+type turnSample struct {
+	ID          string `json:"id"`
+	Tools       int    `json:"tools"`
+	Characters  int    `json:"output_chars"`
+	Images      int    `json:"images"`
+	Compactions int    `json:"compactions"`
+}
+type rotationCheck struct {
+	Session   string       `json:"session"`
+	After     string       `json:"after"`
+	Backfill  bool         `json:"backfill"`
+	Turns     []turnSample `json:"turns"`
+	Complete  bool         `json:"complete"`
+	Milestone string       `json:"milestone"`
+	Signals   []string     `json:"signals"`
+	Busy      string       `json:"busy"`
+	Manual    bool         `json:"manual"`
+}
+
+// A hook can precede the desktop's history page, and either can be
+// retried. Per-turn maxima make partial observations order independent.
+type observedTurn struct {
+	Counted     bool `yaml:"counted,omitempty"`
+	Tools       int  `yaml:"tools,omitempty"`
+	Characters  int  `yaml:"chars,omitempty"`
+	Images      int  `yaml:"images,omitempty"`
+	Compactions int  `yaml:"compactions,omitempty"`
+}
+type rotationUsage struct {
+	Revision    int                     `json:"revision"`
+	Last        string                  `json:"last_turn" yaml:"last_turn"`
+	Seen        map[string]observedTurn `json:"-" yaml:"seen,omitempty"`
+	Turns       int                     `json:"turns"`
+	Tools       int                     `json:"tools"`
+	Characters  int                     `json:"output_chars" yaml:"output_chars"`
+	Images      int                     `json:"images"`
+	Compactions int                     `json:"compactions"`
+	Complete    bool                    `json:"complete"`
+	Milestone   string                  `json:"milestone"`
+	Wait        string                  `json:"deferred"`
+	Until       int                     `json:"remind_after" yaml:"remind_after"`
+}
+
+const usageFile = rotationDir + "activity.yaml"
+
+type usageIndex map[string]rotationUsage
+
+func (w *workspace) usage() (usageIndex, error) {
+	var u usageIndex
+	e := optional(w.read(usageFile, &u))
+	if u == nil {
+		u = usageIndex{}
+	}
+	return u, e
+}
+func (u *rotationUsage) observe(a rotationCheck) error {
+	if len(a.Turns) > 128 || a.After != u.Last || (a.Backfill && a.After == "") {
+		return errors.New("轮次游标已变化或批次无效，请从 last_turn 之后按时间顺序补录，单批最多 128 轮")
+	}
+	if u.Seen == nil {
+		u.Seen = map[string]observedTurn{}
+	}
+	for _, t := range a.Turns {
+		if valid(t.ID) != nil || min(t.Tools, t.Images, t.Compactions, t.Characters) < 0 || max(t.Tools, t.Images, t.Compactions, t.Characters) > 1_000_000_000 {
+			return errors.New("轮次 ID 或统计值无效")
+		}
+		k := digest([]byte(t.ID))
+		prev := u.Seen[k]
+		if !prev.Counted {
+			u.Turns++
+			if !a.Backfill {
+				u.Last = t.ID
+			}
+		}
+		next := observedTurn{true, max(t.Tools, prev.Tools), max(t.Characters, prev.Characters), max(t.Images, prev.Images), max(t.Compactions, prev.Compactions)}
+		u.Seen[k] = next
+		u.Tools += next.Tools - prev.Tools
+		u.Images += next.Images - prev.Images
+		u.Characters += next.Characters - prev.Characters
+		u.Compactions += next.Compactions - prev.Compactions
+	}
+	u.Complete = u.Complete || a.Complete
+	if a.Milestone != "" && a.Milestone != u.Milestone {
+		u.Milestone = a.Milestone
+		if u.Wait == "stage" {
+			u.Wait = "due"
+		}
+	}
+	if u.Wait == "later" && u.Turns >= u.Until {
+		u.Wait = "due"
+	}
+	return nil
+}
+
+func (c rotationConfig) advice(s session, u rotationUsage, a rotationCheck, busy string) Object {
+	p := c.policies()[s.Role]
+	level, reason := "none", "below_threshold"
+	switch {
+	case a.Manual:
+		level, reason = "recommend", "requested"
+	case !c.Enabled || p.Mode == "manual":
+		reason = "manual_only"
+	case u.Wait == "mute" || u.Wait == "stage" || u.Wait == "later":
+		reason = u.Wait
+	case u.Wait == "due":
+		level, reason = "recommend", "deferred_reminder"
+	case u.Turns >= p.Recommend:
+		level, reason = "strong", "turns"
+	case len(a.Signals) > 0:
+		level, reason = "recommend", a.Signals[0]
+	case u.Turns >= p.Evaluate:
+		level, reason = "evaluate", "turns"
+		if p.Mode == "proactive" && a.Milestone != "" {
+			level = "recommend"
+		}
+	}
+	prompt := level == "recommend" || level == "strong"
+	return Object{"session": s.ID, "role": s.Role, "usage": u, "estimated": !u.Complete, "policy": p, "level": level, "reason": reason,
+		"prompt": prompt && busy == "", "blocked_by": busy, "cooldown_turns": c.Cooldown, "suggest_archive": c.Archive}
+}
+
+func (w *workspace) managedSession(id string) (session, error) {
+	var s sessions
+	if e := w.read(sessionsFile, &s); e != nil {
+		return session{}, e
+	}
+	if id == "" {
+		id = w.Actor
+	}
+	x := s.find(id)
+	if x.ID == "" || (w.Actor != id && w.Actor != s.Primary.ID) || w.Actor == "" {
+		return session{}, errors.New("需要当前已绑定会话或项目主会话")
+	}
+	return x, nil
+}
+
+func checkRotation(w *workspace, a rotationCheck) (any, error) {
+	s, e := w.managedSession(a.Session)
+	if e != nil {
+		return nil, e
+	}
+	for _, sig := range a.Signals {
+		if !slices.Contains([]string{"latency", "large_history", "quality"}, sig) {
+			return nil, errors.New("未知的轮换信号")
+		}
+	}
+	if a.Milestone != "" && valid(a.Milestone) != nil || safeObject(a) != nil {
+		return nil, errors.New("请使用脱敏的阶段标识和轮次数据")
+	}
+	all, e := w.usage()
+	if e != nil {
+		return nil, e
+	}
+	u := all[s.ID]
+	if len(a.Turns) > 0 || a.Complete || a.Milestone != "" {
+		if e = u.observe(a); e != nil {
+			return nil, e
+		}
+		if fingerprint(u) != fingerprint(all[s.ID]) {
+			u.Revision++
+			all[s.ID] = u
+			if e = w.save(usageFile, all); e != nil {
+				return nil, e
+			}
+		}
+	}
+	busy := strings.TrimSpace(a.Busy)
+	b, e := w.rotations()
+	if e != nil {
+		return nil, e
+	}
+	if b.involves(s.ID) {
+		busy = "rotation"
+	}
+	advice := w.Config.Rotation.advice(s, u, a, busy)
+	if advice["prompt"] == true {
+		if err := w.promptSafety(s); err != nil {
+			advice["blocked_by"], advice["prompt"] = err.Error(), false
+		}
+	}
+	return advice, nil
+}
+
+type rotationDefer struct {
+	Session  string `json:"session"`
+	Revision int    `json:"revision"`
+	Choice   string `json:"choice"`
+	Confirm  bool   `json:"confirm"`
+}
+
+func deferRotation(w *workspace, a rotationDefer) (any, error) {
+	if e := approval(a.Confirm); e != nil {
+		return nil, e
+	}
+	s, e := w.managedSession(a.Session)
+	if e != nil {
+		return nil, e
+	}
+	all, e := w.usage()
+	if e != nil {
+		return nil, e
+	}
+	u := all[s.ID]
+	if e = stale(a.Revision, u.Revision); e != nil {
+		return nil, e
+	}
+	u.Wait, u.Until = a.Choice, 0
+	switch a.Choice {
+	case "stage", "mute":
+	case "later":
+		u.Until = u.Turns + w.Config.Rotation.Cooldown
+	case "reset":
+		u.Wait = ""
+	default:
+		return nil, errors.New("请选择 stage、later、mute 或 reset")
+	}
+	u.Revision++
+	all[s.ID] = u
+	return u, w.save(usageFile, all)
+}

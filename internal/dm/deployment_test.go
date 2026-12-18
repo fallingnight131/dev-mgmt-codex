@@ -42,7 +42,7 @@ func TestDeploymentConsent(t *testing.T) {
 	_, e = applyOperations(w, applyOpsArgs{ID: "unlisted"})
 	wantError(t, e, "unlisted")
 	for _, choice := range []string{"cancel", "defer"} {
-		d := newDeployment(scope{Order: []string{}, Jobs: map[string]job{}, Shared: []string{}, Prompts: []string{"team"}, Blocked: []string{}, Tasks: []string{}, Args: opsPlanArgs{Restart: []string{}}})
+		d := w.newDeployment(scope{Order: []string{}, Jobs: map[string]job{}, Shared: []string{}, Prompts: []string{"team"}, Blocked: []string{}, Tasks: []string{}, Args: opsPlanArgs{Restart: []string{}}})
 		must(t, d.save(w))
 		in := applyOpsArgs{ID: d.ID, Confirm: true, Hosts: []string{"wrong"}}
 		_, e = applyOperations(w, in)
@@ -59,7 +59,7 @@ func TestDeploymentConsent(t *testing.T) {
 		_, e = applyOperations(w, applyOpsArgs{ID: d.ID, Confirm: true, Hosts: []string{"team"}})
 		wantError(t, e, "已使用")
 	}
-	d := newDeployment(scope{})
+	d := w.newDeployment(scope{})
 	d.Expires = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
 	_, e = w.executeDeployment(&d)
 	wantError(t, e, "已过期")
@@ -67,14 +67,14 @@ func TestDeploymentConsent(t *testing.T) {
 		t.Fatal(d.State)
 	}
 	must(t, w.save(acceptanceFile, Object{"active": Object{"id": "in-use"}}))
-	d = newDeployment(scope{})
+	d = w.newDeployment(scope{})
 	_, e = w.executeDeployment(&d)
 	wantError(t, e, "FROZEN")
 	must(t, os.Remove(s.file(meta+"/"+acceptanceFile)))
-	d = newDeployment(scope{Args: opsPlanArgs{Profile: "missing"}})
+	d = w.newDeployment(scope{Args: opsPlanArgs{Profile: "missing"}})
 	_, e = w.executeDeployment(&d)
 	wantError(t, e, "missing")
-	d = newDeployment(scope{})
+	d = w.newDeployment(scope{})
 	_, e = w.executeDeployment(&d)
 	wantError(t, e, "没有服务")
 	if exists(s.file("version-web")) {
@@ -109,7 +109,7 @@ func TestDeploymentBeforeMutation(t *testing.T) {
 			if tt.file != "" {
 				op = rejectRecord(t, w, tt.file, tt.nth)
 			}
-			d := newDeployment(sc)
+			d := w.newDeployment(sc)
 			d.Results = nil
 			_, e := op.executeDeployment(&d)
 			wantError(t, e, tt.reason)
@@ -135,7 +135,7 @@ func TestDeploymentBeforeMutation(t *testing.T) {
 		})
 	}
 	must(t, w.save(endpointsFile, runtimeStatus{Profile: "other", Services: map[string]serviceStatus{"web": {State: "healthy"}}}))
-	d := newDeployment(sc)
+	d := w.newDeployment(sc)
 	_, e := w.executeDeployment(&d)
 	wantError(t, e, "此前管理")
 }

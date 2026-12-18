@@ -15,7 +15,7 @@ type applyOpsArgs struct {
 }
 
 func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
-	if e := w.require("operations", "primary"); e != nil {
+	if e := w.runtimeOwner(); e != nil {
 		return nil, e
 	}
 	if e := valid(in.ID); e != nil {
@@ -27,6 +27,9 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 	}
 	if d.ID != in.ID || d.State != "planned" || fingerprint(d.Scope) != d.Key {
 		return nil, errors.New("计划已使用、失效或内容异常，需重新计划")
+	}
+	if d.Planner != w.Actor {
+		return nil, errors.New("计划来自其他会话或旧版本，请由当前运维重新计划并核对授权")
 	}
 	if in.Decision == "cancel" || in.Decision == "defer" {
 		d.State = in.Decision
@@ -306,7 +309,7 @@ func (w *workspace) autoUpdate() error {
 	if !changed {
 		return nil
 	}
-	d := newDeployment(sc)
+	d := w.newDeployment(sc)
 	_, e = w.executeDeployment(&d)
 	return e
 }

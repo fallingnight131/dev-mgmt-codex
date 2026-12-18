@@ -31,13 +31,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应的 ZIP 和同一版本的 `SHA256SUMS`。下表以 [v0.1.4](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.4) 为例。GitHub 的 Source code 压缩包没有编译好的程序。开发仓库的 `plugins/dev-mgmt/` 布局只用于源码开发和构建。
+从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应的 ZIP 和同一版本的 `SHA256SUMS`。下表以 [v0.1.5](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.5) 为例。GitHub 的 Source code 压缩包没有编译好的程序。开发仓库的 `plugins/dev-mgmt/` 布局只用于源码开发和构建。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.1.4_windows_amd64.zip` | `dev-mgmt_0.1.4_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.1.4_darwin_amd64.zip` | `dev-mgmt_0.1.4_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.1.4_linux_amd64.zip` | `dev-mgmt_0.1.4_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.1.5_windows_amd64.zip` | `dev-mgmt_0.1.5_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.1.5_darwin_amd64.zip` | `dev-mgmt_0.1.5_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.1.5_linux_amd64.zip` | `dev-mgmt_0.1.5_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算 ZIP 的摘要，要求校验清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -94,13 +94,31 @@ codex plugin list --marketplace fallingnight-tools --json
 - 后续升级替换个人插件目录并合并本插件条目，然后重新执行第 4、5 步。`marketplace upgrade` 不负责更新本地 ZIP。Windows 快速重复安装若报告 `failed to back up plugin cache entry` 和 `os error 5`，先检查本插件是否被占用，稍候再重试，最多两次。不要强制结束其他程序。
 - 升级失败时，只回退本次触及的文件和登记。复核备份及期间的用户修改，保留新增内容。恢复旧目录和本插件原条目，必要时用 `codex plugin marketplace add "<旧独立市场绝对路径>" --json` 恢复原先的独立来源，按原 ID 重新安装并复核。不清空整个个人清单或缓存。
 
-### 从 v0.1.2 或 v0.1.3 升级
+### 审核可选的会话钩子
 
-这两个版本均使用个人插件目录。复用现有市场和插件 ID，按上面的步骤只更新本插件，清单条目相同时保留原文件。无需解除个人市场登记。升级后原项目可以继续使用，安装本身不触发初始化、改写 `AGENTS.md`、移动仓库、切分支或归档会话。
+本版由 `plugin.json` 声明三个本地命令钩子。它们使用随包的 `bin/dev-mgmt hook`，Windows 通过 PowerShell 调用 `bin/dev-mgmt.exe hook`。不需要常驻服务，也不修改项目的 `AGENTS.md`。
+
+| 钩子 | 作用 |
+| --- | --- |
+| `UserPromptSubmit` | 在已绑定的项目会话中识别服务启停等请求，补充运维分派或交接检查提示 |
+| `Stop` | 按轮次 ID 去重记录已完成交互 |
+| `PostCompact` | 辅助统计可见的自动压缩，同一轮只记一次 |
+
+钩子从标准输入接收事件。只在已接管项目中按绑定工作，提示内容仅作当轮判断，不保存原文、答复或对话文件。计数保存在工作区 `.dev-mgmt/state/session-rotations/`。钩子不联网、不发送消息、不执行服务操作、不创建或归档会话。
+
+安装后在 Codex 桌面端打开「设置 → Hooks」或输入框中的审核入口。CLI 使用 `/hooks`。核对来源为已安装的 `dev-mgmt@实际市场名` 和命令后，由用户决定是否信任。安装者不代替用户批准。插件更新后如提示重新审核，重复核对。详见 [Codex 插件钩子说明](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)。
+
+未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。用 `status` 和 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
+
+### 从 v0.1.2、v0.1.3 或 v0.1.4 升级
+
+这些版本均使用个人插件目录。复用现有市场和插件 ID，按上面的步骤只更新本插件，清单条目相同时保留原文件。无需解除个人市场登记。升级后原项目可以继续使用，安装本身不触发初始化、改写 `AGENTS.md`、移动仓库、切分支或归档会话。
+
+已有工作区自动使用缺省轮换策略，原配置保留。旧版运维计划须由当前运维重新生成并核对授权。升级不会启动或重启业务服务。
 
 已有项目可单独补做交接。需要把原先登记为 `.` 的根仓库迁入 `repos/<仓库ID>/` 时，选择整理式初始化并核对迁移清单。只需同步主会话标题、绑定运维或补做历史交接时，先用 `init sessions` 核对范围和实际回执，无需重复搬迁。
 
-首次接入项目时，按[项目接管指引](https://github.com/fallingnight131/dev-mgmt-codex/blob/v0.1.4/plugins/dev-mgmt/skills/workspace/references/setup.md)由用户选择模式并裁决冲突。使用 CLI 的已有脚本也需要先执行 `init plan`，将实际计划标识和选择传给 `init apply`。单独传 `confirm: true` 不足以执行新版初始化。
+首次接入项目时，按[项目接管指引](https://github.com/fallingnight131/dev-mgmt-codex/blob/v0.1.5/plugins/dev-mgmt/skills/workspace/references/setup.md)由用户选择模式并裁决冲突。使用 CLI 的已有脚本也需要先执行 `init plan`，将实际计划标识和选择传给 `init apply`。单独传 `confirm: true` 不足以执行新版初始化。
 
 ## 6. 卸载
 

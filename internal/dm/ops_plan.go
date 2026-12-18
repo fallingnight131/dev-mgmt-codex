@@ -39,6 +39,7 @@ type scope struct {
 	Tasks   []string       `json:"tasks"`
 }
 type deployment struct {
+	Planner string            `json:"planner"`
 	ID      string            `json:"id"`
 	State   string            `json:"state"`
 	Created string            `json:"created"`
@@ -233,7 +234,7 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 	return sc, v, nil
 }
 func planOperations(w *workspace, in opsPlanArgs) (any, error) {
-	if e := w.require("operations", "primary"); e != nil {
+	if e := w.runtimeOwner(); e != nil {
 		return nil, e
 	}
 	spec, a, e := w.trusted(in.Profile)
@@ -244,12 +245,12 @@ func planOperations(w *workspace, in opsPlanArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	d := newDeployment(sc)
+	d := w.newDeployment(sc)
 	if len(sc.Blocked) > 0 {
 		d.State = "blocked"
 	}
 	return d, d.save(w)
 }
-func newDeployment(sc scope) deployment {
-	return deployment{ID: "deploy-" + token()[:16], Created: now(), Expires: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339Nano), State: "planned", Scope: sc, Key: fingerprint(sc), Results: map[string]string{}}
+func (w *workspace) newDeployment(sc scope) deployment {
+	return deployment{Planner: w.Actor, ID: "deploy-" + token()[:16], Created: now(), Expires: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339Nano), State: "planned", Scope: sc, Key: fingerprint(sc), Results: map[string]string{}}
 }

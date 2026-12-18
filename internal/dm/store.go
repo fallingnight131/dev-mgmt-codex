@@ -71,7 +71,8 @@ type config struct {
 	Operations struct {
 		Default string `yaml:"default_profile"`
 	}
-	Secrets struct{ Enabled bool }
+	Secrets  struct{ Enabled bool }
+	Rotation rotationConfig `yaml:"session_rotation"`
 }
 
 func now() string               { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -319,6 +320,9 @@ func (w *workspace) readConfig() error {
 	}
 	if (c.Git.Sync != "rebase" && c.Git.Sync != "merge") || !strings.Contains(c.Git.Template, "{alias}") || c.Artifacts.Retention.Count < 0 {
 		return errors.New("同步策略、个人主干模板或成果保留数量无效")
+	}
+	if err := c.Rotation.validate(); err != nil {
+		return err
 	}
 	w.Config = c
 	return nil

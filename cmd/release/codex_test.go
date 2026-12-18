@@ -207,7 +207,7 @@ func testPersonalInstall(t *testing.T, market string) {
 			t.Fatal("installation changed the project")
 		}
 		verifyDiscovery(t, client, cache, pluginID)
-		t.Logf("pass %d: verified personal source, plugin cache, doctor and skills/list", i)
+		t.Logf("pass %d: verified personal source, plugin cache, doctor, skills/list and hooks/list", i)
 	}
 	memory := filepath.Join(client, ".dev-mgmt", "memory", "test.md")
 	storeFile(t, memory, []byte("preserve"))
@@ -334,5 +334,36 @@ func verifyDiscovery(t *testing.T, client, cache, pluginID string) {
 	}
 	if n != 1 {
 		t.Fatalf("expected one enabled dev-mgmt:workspace, got %d", n)
+	}
+	// Discovery is independent of trust. Do not approve hooks on behalf of
+	// the user, even in the temporary personal catalog.
+	var listed struct {
+		Data []struct {
+			Hooks []struct {
+				PluginID, EventName, HandlerType, SourcePath, Source, TrustStatus, Command string
+				Enabled                                                                    bool
+			}
+			Errors []json.RawMessage
+		}
+	}
+	must(t, json.Unmarshal(call(3, "hooks/list", dm.Object{"cwds": []string{client}}), &listed))
+	want := map[string]bool{"userPromptSubmit": true, "postCompact": true, "stop": true}
+	for _, d := range listed.Data {
+		if len(d.Errors) > 0 {
+			t.Fatal("hook discovery returned errors")
+		}
+		for _, h := range d.Hooks {
+			if h.PluginID != pluginID {
+				continue
+			}
+			if !want[h.EventName] || !h.Enabled || h.TrustStatus != "untrusted" || h.Source != "plugin" || h.HandlerType != "command" || !strings.Contains(h.Command, "dev-mgmt") {
+				t.Fatal("unexpected plugin hook", h.EventName, h.TrustStatus)
+			}
+			sameFile(t, h.SourcePath, filepath.Join(cache, "plugin.json"))
+			delete(want, h.EventName)
+		}
+	}
+	if len(want) > 0 {
+		t.Fatal("missing plugin hooks", want)
 	}
 }

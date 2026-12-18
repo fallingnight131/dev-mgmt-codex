@@ -627,6 +627,9 @@ func status(w *workspace, _ empty) (any, error) {
 		return nil, err
 	}
 	result["tasks"] = tasks
+	if err := w.rotationStatus(result); err != nil {
+		return nil, err
+	}
 	result["desktop"], err = initSessions(w, desktopInput{})
 	if err != nil {
 		return nil, err

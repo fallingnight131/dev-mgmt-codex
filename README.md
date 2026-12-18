@@ -24,7 +24,9 @@ codex plugin list --marketplace fallingnight-tools --json
 
 升级旧版独立市场安装时先按[迁移步骤](INSTALL.md#从-v010-或-v011-独立市场迁移)核对原登记和备份。安装后在回执 `installedPath` 下运行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。重新加载后检查 `dev-mgmt:workspace`。安装与升级均不会初始化项目。
 
-[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
+想让 Codex 在收到「启动」时先提示交给运维，并自动累计完成轮次，请在桌面端「设置 → Hooks」或输入框的钩子审核入口审核本插件的三个钩子。CLI 可用 `/hooks`。未信任时仍可主动使用技能和 CLI。[安装后的检查](INSTALL.md#审核可选的会话钩子)
+
+[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
 ## 在 Codex 中使用
 
@@ -61,6 +63,9 @@ codex plugin list --marketplace fallingnight-tools --json
 | 给我创建一个分支用于产品选型 | 建议 `feat/product-selection`，弹框选择推荐起点、获取最新基线或输入分支名，确认后再创建 |
 | 这条 Work Item 怎么安排 | 核对版本和未完结任务，推荐归入具体任务或另建任务，待用户选择。也可只登记或暂缓 |
 | 新建标书导出任务，前后端一起改 | 逐仓库确认基线，按目标建立跨仓库任务，登记各分支、唯一写入者与原生 Git 工作树 |
+| 启动自建数据库版 | 主会话先定位绑定的运维会话，缺少发送授权时先询问。运维接手现有进程，回报就绪检查和访问地址 |
+| 这个会话太卡了，帮我轮换 | 先检查占用，确认范围后交接到新会话，接管成功再按授权归档 |
+| 帮我接管那个打不开的开发会话 | 主会话协调恢复，新会话核实任务、工作树与可读历史。缺失处列为待确认 |
 | 开工，继续上次的本地开发 | 运维核查已登记的端口、容器、数据库和服务版本，优先复用 |
 | 看一下我刚手改的评分表 | 从基线重新组合已启用的任务及未提交文件，运行条件允许时刷新并打开实际入口 |
 | 导出和选型一起验收，保留第二页 | 在同一预览环境冻结版本，逐任务记录结论、原件和效果图 |
@@ -73,6 +78,22 @@ codex plugin list --marketplace fallingnight-tools --json
 新建分支任务由用户决定。Agent 会把本次需求概括成英文分支名，使用 `task plan` 读取本地起点，展示仓库、目标和选择理由。选择“获取并使用最新”只允许获取列出的基线，不会变基其他开发分支。未答复、暂缓或取消时不分配编号，不创建分支、会话或工作树。
 
 收到 Issue 或 Work Item 时，先用 `issue route` 查找已有关系和未完结任务。归入现有任务需确认任务和工单版本。另建任务时接着确认基线。提交标题示例为 `feat(agent): 展示智能体工作流程并按权限区分概况和业务记录`。新工作区的 `commit.language` 为 `user`，已有工作区保留原配置。需要跟随对话语言时，可将原来的 `zh-CN` 改为 `user`，并核对仓库级覆盖。
+
+### 让运维会话负责启动
+
+已接管项目中，用户只需说「启动」「本地跑一下」「重启」或指明版本。主会话先用 `ops route` 查当前运维绑定，识别任务和环境。若尚未授权本次跨会话发消息，先询问用户，获准后才交接。若已有启动器、数据库或容器在运行，运维先核实现场并复用。找不到运维时先讨论复用或创建，全程保留主会话作为进度和结果入口。
+
+`ops route` 返回分派建议，实际发送和回读由 Codex 桌面工具完成。已绑定运维时，其他会话调用运维计划、执行和预览刷新、监听、停止命令会收到 `OPERATIONS_REQUIRED`。直接运行外部脚本不经过 CLI，技能也要求遵循同一分工。用户只问操作方法时不启动服务。
+
+### 会话轮换
+
+主工作和运维默认在 100 轮开始评估、200 轮强烈建议。开发和调研为 150 和 300 轮。独立审查和故障排查默认手动，临时子 Agent 不轮换。可在 `.dev-mgmt/workspace.yaml` 的 `session_rotation` 调整策略。旧项目缺少这些字段时沿用默认值，无需重新初始化。
+
+- 主会话汇总或阶段工作结束时结合轮数、卡顿反馈、历史规模与工作质量评估。阈值只用于建议。遇到构建、部署、Git 操作、验收冻结或冲突时先处理现场。可选择下一阶段提醒、默认再用 50 轮后提醒、当前会话静默或手动轮换。
+- 原会话复核长期记忆，写入独立的交接文档，停止业务写入。新会话使用同一项目、原职责和原有工作树，核对最后轮次、分支、未提交改动及服务现场。确认接管后才能归档旧会话。操作授权不继承。
+- 原会话失联时按可读历史和实际工作状态重建交接。若无法读取历史，保留原会话并标明缺失项。中断后以 `rotation show` 核对阶段，切换前可取消，写入权切换中断用 `rotation recover` 续办，归档失败仅补办归档。
+
+完整配置、轮次补录和交接示例见[会话轮换与记忆交接](plugins/dev-mgmt/skills/workspace/references/rotation.md)。
 
 ## 文件和运行方式
 
@@ -96,6 +117,7 @@ codex plugin list --marketplace fallingnight-tools --json
     ├── services.yaml       服务、依赖和执行入口
     ├── environments.yaml   目标环境及占用策略
     ├── memory/             生效、待核实、历史记录
+    ├── handovers/          按职责和任务编号保存的交接文档
     ├── tasks/              需求、进度、分支和交付记录
     ├── operations/         预览清单、运行方案和项目脚本
     ├── acceptance/         批次清单和分项结果
@@ -103,7 +125,7 @@ codex plugin list --marketplace fallingnight-tools --json
     ├── artifacts/          成果索引和基准样本
     ├── cache/              临时文件、下载和依赖缓存
     ├── local/              本机身份、连接、凭据、日志和持久数据
-    └── state/              预览、服务、占用和恢复记录
+    └── state/              预览、服务、占用、会话轮换和恢复记录
 ```
 
 ### 项目文档
@@ -166,7 +188,7 @@ go run ./cmd/release
 
 测试通过后再检查覆盖率。在同一份源码、同一平台上使用刚生成的 `coverage.out`。`go run ./cmd/coverage` 根据 Go 覆盖率文件中的语句数加权统计，直接用整数判断，打印时保留三位小数。`internal/dm` 整体至少 85%，每一类高风险操作至少 95%。任一项不足、缺少函数记录或选取范围与源码不匹配都会返回非零退出码。可用 `go tool cover -html=coverage.out -o coverage.html` 查看未执行的代码。
 
-[检查范围](https://github.com/fallingnight131/dev-mgmt-codex/blob/main/cmd/coverage/main.go)涵盖初始化模式、规范索引、冲突选择、迁移与主分支切换、未提交改动恢复、Git 交付、任务与工作树创建、会话交接和归档、工作树回收、凭据、部署回退、预览和快照、验收、共享记忆、成果清理、成果归档和基准样本、冲突裁决、调研与本地问题记录、平台写入、Git 身份及命令执行、路径与文件锁。使用完整文件或完整函数，按当前平台参与编译的实现计数。每类独立判断，合计值仅供参考。新增会改写代码、凭据或外部状态的入口时，同时维护检查范围和失败用例。
+[检查范围](https://github.com/fallingnight131/dev-mgmt-codex/blob/main/cmd/coverage/main.go)涵盖初始化模式、规范索引、冲突选择、迁移与主分支切换、未提交改动恢复、Git 交付、任务与工作树创建、会话交接和归档、会话轮换与运维分派、工作树回收、凭据、部署回退、预览和快照、验收、共享记忆、成果清理、成果归档和基准样本、冲突裁决、调研与本地问题记录、平台写入、Git 身份及命令执行、路径与文件锁。使用完整文件或完整函数，按当前平台参与编译的实现计数。每类独立判断，合计值仅供参考。新增会改写代码、凭据或外部状态的入口时，同时维护检查范围和失败用例。
 
 异常中断测试在独立进程持有工作区锁时退出，再由新调用核对磁盘、Git 和模拟服务的实际状态。监听器测试在收到首次预览回执后强制终止测试创建的子进程，验证重启后能保留暂存区和本地编辑。其余故障测试在临时目录拒绝指定写入或 Git 命令，检查用户编辑、部分暂存、旧版数据和外部占用是否保留。需要定位问题时，可单独运行以下用例。覆盖率检查始终使用全量测试生成的报告。
 
@@ -186,7 +208,7 @@ go test ./internal/dm -count=1 -timeout=30m -run 'ProcessExit|ForcedTermination|
 go test ./cmd/release -run '^TestActualCodex$' -count=1 -v
 ```
 
-测试使用隔离的用户目录和 `CODEX_HOME`，分别验证空白个人清单与已有其他插件的清单，覆盖自动发现、重复安装、启用、缓存、图标、Skill、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
+测试使用隔离的用户目录和 `CODEX_HOME`，分别验证空白个人清单与已有其他插件的清单，覆盖自动发现、重复安装、启用、缓存、图标、Skill、三个待审核的插件钩子、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
 
 发布新版本时同步更新 CLI、插件清单和安装指南。用通过验证的提交创建版本标签，将六个 ZIP 和 `SHA256SUMS` 作为同一 GitHub Release 的附件。
 

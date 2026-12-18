@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.1.4"
+const Version = "0.1.5"
 
 type Object = map[string]any
 type empty struct{}
@@ -91,6 +91,7 @@ var actions = map[string]handler{
 	"ops apply":          command(applyOperations),
 	"ops inspect":        command(inspectOps),
 	"ops plan":           command(planOperations),
+	"ops route":          command(routeOperations),
 	"ops trust":          command(trustOps),
 	"preview prune":      command(prunePreviews),
 	"preview refresh":    command(refreshPreview),
@@ -99,6 +100,15 @@ var actions = map[string]handler{
 	"preview watch":      command(watchPreview),
 	"repo inspect":       command(inspectRepo),
 	"research write":     command(research),
+	"rotation check":     command(checkRotation),
+	"rotation defer":     command(deferRotation),
+	"rotation prepare":   command(prepareRotation),
+	"rotation assign":    command(assignRotation),
+	"rotation show":      command(showRotation),
+	"rotation accept":    command(acceptRotation),
+	"rotation recover":   command(recoverRotation),
+	"rotation cancel":    command(cancelRotation),
+	"rotation archive":   command(archiveRotation),
 	"secret check":       command(checkSecret),
 	"secret put":         command(putSecret),
 	"session bind":       command(bindSession),
@@ -126,6 +136,12 @@ var actions = map[string]handler{
 }
 
 func Main(args []string, stdin io.Reader, out io.Writer) int {
+	if len(args) == 1 && args[0] == "hook" {
+		if json.NewEncoder(out).Encode(hookOutput(stdin)) != nil {
+			return 1
+		}
+		return 0
+	}
 	result, err := execute(args, stdin)
 	resp := Object{"ok": err == nil, "version": Version}
 	if result != nil {
@@ -253,6 +269,11 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		return nil, err
 	}
 	defer unlock()
+	if w.initialized() {
+		if err = w.guardRotation(name); err != nil {
+			return nil, err
+		}
+	}
 	if name == "init recover" {
 		return f(w, data)
 	}

@@ -29,7 +29,7 @@ func TestBundledGuides(t *testing.T) {
 			t.Fatal("broken skill link")
 		}
 	}
-	if len(guides) != 5 {
+	if len(guides) != 6 {
 		t.Fatalf("unexpected guide count %d", len(guides))
 	}
 	count := 0

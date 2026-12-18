@@ -45,6 +45,8 @@ func TestPreviewSelectionProtection(t *testing.T) {
 	_, e = refreshPreview(s.workspace("unknown"), refreshArgs{})
 	wantError(t, e, "职责")
 	_, e = refreshPreview(w, refreshArgs{Tasks: []string{}})
+	wantError(t, e, "OPERATIONS_REQUIRED")
+	_, e = refreshPreview(s.workspace("ops"), refreshArgs{Tasks: []string{}})
 	wantError(t, e, "REQUIRES_CONFIRMATION")
 	for _, p := range []string{previewFile, acceptanceFile, identityFile, "repositories.yaml", selectionFile, "state/conflicts/case-bad.yaml", endpointsFile} {
 		brokenRecord(t, w, p, func() error { _, e := w.refresh(refreshArgs{Tasks: []string{}}); return e })

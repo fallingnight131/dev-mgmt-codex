@@ -15,6 +15,17 @@ session:
   inherit_model: true
   inherit_reasoning: true
   confirm_creation: true
+session_rotation:
+  enabled: true
+  require_confirmation: true
+  archive_after_handoff: true
+  reminder_cooldown_turns: 50
+  primary: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
+  operations: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
+  development: {mode: adaptive, evaluate_after_turns: 150, recommend_after_turns: 300}
+  research: {mode: adaptive, evaluate_after_turns: 150, recommend_after_turns: 300}
+  review: {mode: manual}
+  troubleshooting: {mode: manual}
 preview:
   auto_include_new_tasks: true
   auto_refresh: true
