@@ -1,0 +1,265 @@
+// Package dm implements the on-disk dev-mgmt protocol. Each CLI invocation owns
+// its workspace lock; the watcher acquires it separately for every refresh.
+package dm
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+)
+
+const Version = "0.1.0"
+
+type Object = map[string]any
+type empty struct{}
+type confirmation struct {
+	Confirm bool `json:"confirm"`
+}
+type handler func(*workspace, []byte) (any, error)
+
+func command[T any](fn func(*workspace, T) (any, error)) handler {
+	return func(w *workspace, data []byte) (any, error) {
+		var v T
+		if err := decode(data, &v); err != nil {
+			return nil, err
+		}
+		return fn(w, v)
+	}
+}
+func decode(data []byte, dst any) error {
+	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	if len(data) == 0 || data[0] != '{' || !json.Valid(data) {
+		return errors.New("需要一个 UTF-8 JSON 对象")
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(dst); err != nil {
+		return fmt.Errorf("请求字段无效: %w", err)
+	}
+	return nil
+}
+
+var actions = map[string]handler{
+	"acceptance finish":  command(finishAcceptance),
+	"acceptance request": command(requestAcceptance),
+	"acceptance result":  command(resultAcceptance),
+	"acceptance start":   command(beginAcceptance),
+	"artifact baseline":  command(setBaseline),
+	"artifact cleanup":   command(cleanupArtifacts),
+	"artifact compare":   command(compareAssets),
+	"artifact deliver":   command(deliver),
+	"artifact keep":      command(keepAsset),
+	"artifact list":      command(listAssets),
+	"artifact save":      command(saveArtifact),
+	"conflict list":      command(listConflicts),
+	"conflict report":    command(reportConflict),
+	"conflict resolve":   command(resolveConflict),
+	"doctor":             command(doctor),
+	"experiment close":   command(experimentClose),
+	"experiment create":  command(experimentCreate),
+	"forge issue":        command(forgeIssue),
+	"forge review":       command(forgeReview),
+	"git bind":           command(bindRemote),
+	"git commit":         command(gitCommit),
+	"git fetch":          command(gitFetch),
+	"git push":           command(gitPush),
+	"git review":         command(recordReview),
+	"git sync":           command(gitSync),
+	"identity add":       command(addIdentity),
+	"identity list":      command(listIdentities),
+	"identity use":       command(useIdentity),
+	"init apply":         command(applyInit),
+	"init plan":          command(planInit),
+	"install":            command(installPlugin),
+	"issue draft":        command(issueDraft),
+	"issue link":         command(linkIssue),
+	"issue list":         command(listIssues),
+	"issue put":          command(putIssue),
+	"issue route":        command(routeIssue),
+	"issue show":         command(showIssue),
+	"memory ack":         command(ackMemory),
+	"memory put":         command(remember),
+	"memory read":        command(recall),
+	"ops apply":          command(applyOperations),
+	"ops inspect":        command(inspectOps),
+	"ops plan":           command(planOperations),
+	"ops trust":          command(trustOps),
+	"preview prune":      command(prunePreviews),
+	"preview refresh":    command(refreshPreview),
+	"preview select":     command(selectPreview),
+	"preview stop":       command(stopWatch),
+	"preview watch":      command(watchPreview),
+	"repo inspect":       command(inspectRepo),
+	"research write":     command(research),
+	"secret check":       command(checkSecret),
+	"secret put":         command(putSecret),
+	"session bind":       command(bindSession),
+	"session history":    command(historySession),
+	"session record":     command(recordMessage),
+	"session transfer":   command(transfer),
+	"status":             command(status),
+	"task adopt":         command(adoptTask),
+	"task allocate":      command(reserveTask),
+	"task archived":      command(archivedTask),
+	"task attached":      command(attached),
+	"task close":         command(closeTask),
+	"task create":        command(createTask),
+	"task handoff":       command(handoffTask),
+	"task park":          command(parkTree),
+	"task plan":          command(planTask),
+	"task progress":      command(progress),
+	"task recover":       command(recoverTask),
+	"task recovery":      command(recoveryStatus),
+	"task repair":        command(repairTask),
+	"task resume":        command(resumeTree),
+	"task show":          command(showTask),
+	"task snapshot":      command(snapshotTask),
+}
+
+func Main(args []string, stdin io.Reader, out io.Writer) int {
+	result, err := execute(args, stdin)
+	resp := Object{"ok": err == nil, "version": Version}
+	if result != nil {
+		resp["data"] = result
+	}
+	if err != nil {
+		resp["error"] = err.Error()
+	}
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(resp) != nil || err != nil {
+		return 1
+	}
+	return 0
+}
+func execute(args []string, stdin io.Reader) (any, error) {
+	var root string
+	session := os.Getenv("CODEX_THREAD_ID")
+	var data []byte
+	fromStdin := false
+	var words []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch a {
+		case "--root", "--session", "--json", "--input":
+			i++
+			if i == len(args) {
+				return nil, fmt.Errorf("%s 缺少参数", a)
+			}
+			arg := args[i]
+			switch a {
+			case "--root":
+				root = arg
+			case "--session":
+				session = arg
+			default:
+				if data != nil {
+					return nil, errors.New("只支持一份输入")
+				}
+				if a == "--json" {
+					data = []byte(arg)
+					continue
+				}
+				fromStdin = arg == "-"
+				if arg != "-" {
+					file, err := os.Open(arg)
+					if err != nil {
+						return nil, err
+					}
+					defer file.Close()
+					stdin = file
+				}
+				var err error
+				data, err = io.ReadAll(io.LimitReader(stdin, 8<<20+1))
+				if err != nil {
+					return nil, err
+				}
+			}
+		case "--version", "version":
+			return Version, nil
+		case "--help", "-h", "help":
+			var names []string
+			for k := range actions {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			return Object{"usage": "dev-mgmt [--root PATH] [--session ID] GROUP [ACTION] [--input FILE|- | --json OBJECT]", "commands": names}, nil
+		default:
+			words = append(words, a)
+		}
+	}
+	if len(data) > 8<<20 {
+		return nil, errors.New("输入超过 8 MiB")
+	}
+	if data == nil {
+		data = []byte("{}")
+	}
+	name := strings.Join(words, " ")
+	if name == "secret put" && !fromStdin {
+		return nil, errors.New("请从本机输入秘密，只接受 --input -")
+	}
+	f, ok := actions[name]
+	if !ok {
+		return nil, errors.New("未知命令，请运行 dev-mgmt --help")
+	}
+	if root == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		root = cwd
+		for p := cwd; p != filepath.Dir(p); p = filepath.Dir(p) {
+			if exists(filepath.Join(p, meta, "workspace.yaml")) {
+				root = p
+				break
+			}
+		}
+	}
+	w, err := openWorkspace(root, session)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains([]string{"doctor", "init plan", "repo inspect", "identity add", "identity list", "install", "preview watch"}, name) {
+		return f(w, data)
+	}
+	if name != "init apply" && !w.initialized() {
+		return nil, errors.New("NOT_INITIALIZED 请先运行 init plan")
+	}
+	if name == "init apply" {
+		var c confirmation
+		if json.Unmarshal(data, &c) != nil || !c.Confirm {
+			return nil, approval(false)
+		}
+	}
+	unlock, err := w.lock("workspace")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if name != "init apply" {
+		if err = w.readConfig(); err != nil {
+			return nil, err
+		}
+	}
+	return f(w, data)
+}
+
+func approval(b bool) error {
+	if !b {
+		return errors.New("REQUIRES_CONFIRMATION 先核对用户指令和本次范围，获得授权后再传 confirm=true")
+	}
+	return nil
+}
+func stale(want, have int) error {
+	if want != have {
+		return fmt.Errorf("STALE_REVISION 当前修订号为 %d，请重新读取", have)
+	}
+	return nil
+}

@@ -1,0 +1,60 @@
+version: 1
+git:
+  sync_strategy: rebase
+  sync_trigger: user
+  personal_branch: "local/{alias}"
+commit:
+  language: user
+  format: conventional
+  require_body: true
+  trigger: user
+  cleanup_before_commit: true
+  verify_before_commit: true
+  split_strategy: auto
+session:
+  inherit_model: true
+  inherit_reasoning: true
+  confirm_creation: true
+preview:
+  auto_include_new_tasks: true
+  auto_refresh: true
+  watch_user_saves: true
+  include_uncommitted: true
+conflict:
+  technical: auto
+  requirement: confirm
+  recommended_priority: latest
+  reuse_previous_decisions: true
+  preserve_running_preview: true
+acceptance:
+  decision: auto
+  grouping: auto
+  environment: preview
+  max_concurrency: 1
+  freeze_version: true
+artifacts:
+  retention:
+    keep_user_requested: true
+    keep_failure_evidence: true
+    auto_acceptance_keep_last: 5
+operations:
+  default_profile: local
+  reuse_existing_resources: true
+  health_check: true
+secrets:
+  enabled: false
+  provider: file
+  format: json
+  path: .dev-mgmt/local/secrets
+browser:
+  enabled: true
+  provider: codex
+  primary:
+    auto_open_after_startup: true
+    preserve_user_navigation: true
+  development:
+    auto_preview: true
+    auto_verify: true
+  acceptance:
+    capture_screenshots: true
+    record_results: true

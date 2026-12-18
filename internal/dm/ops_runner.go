@@ -1,0 +1,237 @@
+package dm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+type probe struct {
+	State    string `json:"state"`
+	Revision string `json:"revision"`
+	Resource string `json:"resource"`
+	Owner    string `json:"owner"`
+	Updated  string `json:"updated"`
+	Occupied bool   `json:"occupied"`
+	URL      string `json:"url"`
+}
+type hookInput struct {
+	Output     *buildOutput      `json:"output,omitempty"`
+	Action     string            `json:"action"`
+	Profile    string            `json:"profile"`
+	Host       string            `json:"host"`
+	Address    string            `json:"address"`
+	Service    string            `json:"service"`
+	Revision   string            `json:"revision"`
+	Previous   string            `json:"previous"`
+	Preview    string            `json:"preview"`
+	Heads      map[string]string `json:"heads"`
+	Lease      string            `json:"lease"`
+	Resource   string            `json:"resource"`
+	Connection string            `json:"connection"`
+	Port       int               `json:"port"`
+	Credential any               `json:"credential,omitempty"`
+}
+
+// Do not embed bytes.Buffer: io.Copy would use the promoted ReadFrom and
+// bypass the size check in Write for child-process output.
+type bounded struct{ buf bytes.Buffer }
+
+func (b *bounded) Write(p []byte) (int, error) {
+	if b.buf.Len()+len(p) > 128<<10 {
+		return 0, errors.New("脚本输出过长")
+	}
+	return b.buf.Write(p)
+}
+
+// Only execute explicitly trusted script files. No shell strings, no expansion
+// of user arguments, no display or persistence of hook stdout/stderr.
+func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
+	input.Profile = spec.Profile
+	service := spec.Services[input.Service]
+	binding := spec.Placements[input.Service]
+	timeout := service.Timeout
+	if timeout == 0 {
+		timeout = 120
+	}
+	var argv []string
+	if input.Service != "" {
+		input.Host = binding.Host
+		input.Port = binding.Port
+		input.Connection = binding.Connection
+		argv = service.Actions[input.Action]
+		if binding.Credential != "" {
+			value, e := w.credential(binding.Credential, nil)
+			if e != nil {
+				return e
+			}
+			input.Credential = value
+		}
+	} else {
+		argv = spec.Hosts[input.Host].Lease[input.Action]
+	}
+	input.Address = spec.Hosts[input.Host].Address
+	if len(argv) == 0 {
+		return fmt.Errorf("缺少已登记操作 %s/%s", input.Service, input.Action)
+	}
+	p, e := w.db("operations", "scripts", argv[0])
+	if e != nil {
+		return e
+	}
+	sha, e := sumFile(p)
+	if e != nil || sha != spec.Scripts[argv[0]] {
+		return errors.New("脚本内容已变化")
+	}
+	args := slices.Clone(argv[1:])
+	executable := p
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".sh":
+		executable = "sh"
+		args = append([]string{p}, args...)
+	case ".ps1":
+		executable = "pwsh"
+		args = append([]string{"-NoProfile", "-NonInteractive", "-File", p}, args...)
+	case ".cmd", ".bat":
+		return errors.New("请使用带 JSON 输入的脚本包装命令，避免命令行展开")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Dir = w.Root
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(name) {
+		case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "TMPDIR", "TEMP", "TMP", "USER", "USERNAME", "LANG", "LC_ALL", "SSH_AUTH_SOCK", "DOCKER_HOST", "DOCKER_CONTEXT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_ALLOW_PROTOCOL":
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	cmd.Env = append(cmd.Env, "DEV_MGMT_ROOT="+w.Root, "GIT_TERMINAL_PROMPT=0")
+	data, e := json.Marshal(input)
+	if e != nil {
+		return errors.New("脚本输入无效")
+	}
+	cmd.Stdin = bytes.NewReader(append(data, '\n'))
+	cmd.Stderr = io.Discard
+	var buf bounded
+	if output != nil {
+		cmd.Stdout = &buf
+	} else {
+		cmd.Stdout = io.Discard
+	}
+	cmd.WaitDelay = 3 * time.Second
+	if e = cmd.Run(); e != nil {
+		return fmt.Errorf("脚本 %s/%s 执行失败，已抑制标准输出和错误流", input.Service, input.Action)
+	}
+	if output != nil {
+		if e = checkHookReply(buf.buf.Bytes(), input.Credential); e != nil {
+			return e
+		}
+		if decode(buf.buf.Bytes(), output) != nil {
+			return errors.New("检查脚本须返回脱敏的约定 JSON")
+		}
+	}
+	return nil
+}
+
+// Inspect unescaped strings before filling the caller's result. JSON encoders
+// may escape quotes, newlines, HTML characters or arbitrary Unicode.
+func checkHookReply(data []byte, credential any) error {
+	if secret.Match(data) {
+		return errors.New("检查输出可能包含凭据，已拒绝")
+	}
+	d := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})))
+	for {
+		v, e := d.Token()
+		if e == io.EOF {
+			return nil
+		}
+		if e != nil {
+			return errors.New("检查脚本须返回脱敏的约定 JSON")
+		}
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		if secret.MatchString(s) || credential != nil && containsCredential(credential, s) {
+			return errors.New("检查输出可能包含凭据，已拒绝")
+		}
+	}
+}
+func containsCredential(input any, b string) bool {
+	switch v := input.(type) {
+	case string:
+		return v != "" && (v == b || len(v) > 3 && strings.Contains(b, v))
+	case float64:
+		return containsCredential(fmt.Sprint(v), b)
+	case map[string]any:
+		for _, value := range v {
+			if containsCredential(value, b) {
+				return true
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if containsCredential(value, b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func (w *workspace) probe(spec opsSpec, id string) (probe, error) {
+	var actual probe
+	if e := w.hook(spec, hookInput{Action: "probe", Service: id}, &actual); e != nil {
+		return probe{}, e
+	}
+	if !slices.Contains([]string{"healthy", "absent", "unhealthy"}, actual.State) || actual.URL != "" && !publicLink(actual.URL) || actual.State == "healthy" && (actual.Revision == "" || actual.Resource == "") || safeObject(actual) != nil {
+		return probe{}, errors.New("检查结果缺少健康状态、资源标识或实际版本，或入口含敏感信息")
+	}
+	return actual, nil
+}
+
+var errLeaseRefused = errors.New("环境拒绝操作，请核对实际占用")
+var errLeaseUncertain = errors.New("占用回执不完整，请按原标识核对实际占用")
+
+func (w *workspace) lease(spec opsSpec, host, action, token string) error {
+	var reply struct {
+		OK *bool `json:"ok"`
+	}
+	if e := w.hook(spec, hookInput{Action: action, Host: host, Lease: token}, &reply); e != nil {
+		return e
+	}
+	if reply.OK == nil {
+		return errLeaseUncertain
+	}
+	if !*reply.OK {
+		return fmt.Errorf("%s/%s: %w", host, action, errLeaseRefused)
+	}
+	return nil
+}
+func (w *workspace) leases(spec opsSpec, hosts []string, action, undo, key string) error {
+	var errs []error
+	for i, h := range hosts {
+		if e := w.lease(spec, h, action, key); e != nil {
+			if undo != "" {
+				var undoErr error
+				for j := i - 1; j >= 0; j-- {
+					undoErr = errors.Join(undoErr, w.lease(spec, hosts[j], undo, key))
+				}
+				if undoErr != nil || !errors.Is(e, errLeaseRefused) {
+					return errors.Join(errLeaseUncertain, e, undoErr)
+				}
+				return e
+			}
+			errs = append(errs, e)
+		}
+	}
+	return errors.Join(errs...)
+}

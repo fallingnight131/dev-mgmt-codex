@@ -1,0 +1,441 @@
+package dm
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+const journalFile = "state/initialization.yaml"
+
+func doctor(w *workspace, _ empty) (any, error) {
+	ver, err := w.git(w.Root).run("--version")
+	if err != nil {
+		return nil, err
+	}
+	if w.initialized() {
+		if err = w.readConfig(); err != nil {
+			return nil, err
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	manifest := filepath.Join(filepath.Dir(filepath.Dir(exe)), "plugin.json")
+	if exists(manifest) {
+		var m struct{ Name, Version string }
+		if err = readYAML(manifest, &m); err != nil {
+			return nil, err
+		}
+		if m.Name != "dev-mgmt" || m.Version != Version {
+			return nil, errors.New("插件与程序版本不一致")
+		}
+	}
+	_, codex := exec.LookPath("codex")
+	return Object{"root": w.Root, "initialized": w.initialized(), "os": runtime.GOOS, "arch": runtime.GOARCH, "codex_cli": codex == nil, "git": ver}, nil
+}
+
+func planInit(w *workspace, _ empty) (any, error) {
+	dirs := map[string]Object{}
+	var loose []string
+	err := filepath.WalkDir(w.Root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := w.rel(p)
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.Count(rel, "/") >= 6 || p != w.Root && slices.Contains([]string{".git", meta, ".codex", "worktrees", "references", "node_modules", "target", "dist", ".venv", "build"}, d.Name()) {
+				return fs.SkipDir
+			}
+			if exists(filepath.Join(p, ".git")) {
+				info, e := w.git(p).inspect("")
+				if e != nil {
+					info = Object{"error": e.Error()}
+				}
+				dirs[rel] = info
+				if p != w.Root {
+					return fs.SkipDir
+				}
+			}
+		}
+		if filepath.Dir(p) == w.Root && !protected(d.Name()) {
+			loose = append(loose, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return Object{"root": w.Root, "initialized": w.initialized(), "repositories": dirs, "top_level": loose,
+		"depth_limit": 6, "next": "核对内部仓库、外部引用、主分支、交接任务、身份、文件迁移与历史会话。确认后执行 init apply。"}, nil
+}
+
+type move struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+type journal struct {
+	State   string            `json:"state"`
+	Moves   map[string]string `json:"moves"`
+	Dirty   []string          `json:"dirty_originals" yaml:"dirty_originals"`
+	Updated string            `json:"updated"`
+}
+type initArgs struct {
+	Confirm  bool    `json:"confirm"`
+	Catalog  catalog `json:"catalog"`
+	Moves    []move  `json:"moves"`
+	Identity string  `json:"default_identity"`
+	Alias    string  `json:"alias"`
+	Ops      string  `json:"operations_session"`
+}
+
+func (w *workspace) moveOne(m move, j *journal) error {
+	src, err := w.path(m.From)
+	if err != nil {
+		return err
+	}
+	dst, err := w.path(m.To)
+	if err != nil {
+		return err
+	}
+	dest := strings.Split(filepath.ToSlash(m.To), "/")
+	first := strings.Split(filepath.ToSlash(m.From), "/")[0]
+	if len(dest) < 2 || !slices.Contains([]string{"repos", "references", "docs", "artifacts"}, dest[0]) ||
+		slices.Contains([]string{meta, "worktrees", "references"}, strings.ToLower(first)) ||
+		strings.HasPrefix(dst+string(os.PathSeparator), src+string(os.PathSeparator)) {
+		return errors.New("迁移路径必须由工作区内可移动项指向指定归类目录")
+	}
+	k := m.From + " -> " + m.To
+	if !exists(src) && exists(dst) && j.Moves[k] != "" {
+		j.Moves[k] = "verified"
+		return w.save(journalFile, j)
+	}
+	if !exists(src) || exists(dst) || j.Moves[k] == "verified" {
+		return fmt.Errorf("源缺失、已迁移或目标存在 %s", k)
+	}
+	// A failed Git command must not be mistaken for proof that a tracked
+	// source is an ordinary loose file.
+	parent := filepath.Dir(src)
+	top, probeErr := w.git(parent).run("rev-parse", "--show-toplevel")
+	if probeErr != nil {
+		for dir := parent; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if exists(filepath.Join(dir, ".git")) {
+				return probeErr
+			}
+		}
+	} else {
+		rel, e := filepath.Rel(top, src)
+		if e != nil {
+			return e
+		}
+		tracked, e := w.git(top).run("ls-files", "-z", "--", rel)
+		if e != nil {
+			return e
+		}
+		if tracked != "" {
+			return errors.New("保留已有仓库内受版本管理的资料")
+		}
+	}
+	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if d.Name() == ".git" {
+			if filepath.Dir(p) != src || !d.IsDir() || exists(filepath.Join(p, "worktrees")) || exists(filepath.Join(src, ".gitmodules")) {
+				return errors.New("嵌套仓库、子模块或存在关联检出，需要先核对迁移关系")
+			}
+			return fs.SkipDir
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	j.Moves[k] = "moving"
+	if err = w.save(journalFile, j); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return err
+	}
+	if err = os.Rename(src, dst); err != nil {
+		return err
+	}
+	if !exists(dst) || exists(src) {
+		return errors.New("迁移核验失败")
+	}
+	j.Moves[k] = "verified"
+	return w.save(journalFile, j)
+}
+
+const instructions = `
+<!-- dev-mgmt:workspace -->
+## 开发管理
+
+本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml 和 .dev-mgmt/repositories.yaml，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。调研文档在 docs/research/。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
+
+新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时先建议归入未完结任务或另建任务，弹框确认后再处理。提交用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
+<!-- /dev-mgmt:workspace -->
+`
+
+func appendBlock(p, marker, block string) error {
+	b, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if strings.Contains(string(b), marker) {
+		return nil
+	}
+	return atomic(p, append(b, block...))
+}
+func (w *workspace) setup() error {
+	hadResearch := exists(filepath.Join(w.Root, "docs", "research"))
+	dirs := []string{"repos", "references/repos", "references/docs", "worktrees/tasks", "worktrees/preview", "worktrees/experiments", "docs/research", "docs/requirements", "docs/design", "docs/operations", "artifacts/acceptance", "artifacts/builds", "artifacts/deliverables", "artifacts/reports", "artifacts/screenshots"}
+	for _, d := range []string{"memory/current", "memory/pending", "memory/history", "tasks", "local", "operations/scripts", "operations/profiles", "operations/runbooks", "state/operations", "state/conflicts", "cache", "acceptance", "issues", "artifacts"} {
+		dirs = append(dirs, meta+"/"+d)
+	}
+	for _, d := range dirs {
+		p, err := w.path(d)
+		if err != nil {
+			return err
+		}
+		if err = os.MkdirAll(p, 0700); err != nil {
+			return err
+		}
+	}
+	seeds := map[string]string{
+		"workspace.yaml": string(defaults), "repositories.yaml": "repositories: {}\nreferences: {}\n",
+		"services.yaml": "services: {}\n", "environments.yaml": "environments:\n  local:\n    kind: local\n",
+		"operations/profiles/local.yaml": "name: 本地\nservices: {}\n", "operations/preview.yaml": "tasks: []\n",
+		"local/connections.yaml": "servers: {}\ndatabases: {}\n", "local/paths.yaml": "{}\n",
+		".gitignore": "local/\nstate/\ncache/\n",
+	}
+	for name, data := range seeds {
+		p, err := w.db(name)
+		if err != nil {
+			return err
+		}
+		if err = seed(p, []byte(data)); err != nil {
+			return err
+		}
+	}
+	if exists(filepath.Join(w.Root, ".git")) {
+		g := w.git(w.Root)
+		common, err := g.common()
+		if err != nil {
+			return err
+		}
+		info, err := within(common, "info/exclude")
+		if err != nil {
+			return err
+		}
+		extra := ""
+		if !hadResearch {
+			extra += "/docs/research/\n"
+		}
+		if err = appendBlock(info, "# dev-mgmt workspace", "\n# dev-mgmt workspace\n/.dev-mgmt/\n/worktrees/\n/artifacts/\n"+extra); err != nil {
+			return err
+		}
+		tracked, err := g.run("ls-files", "--", "AGENTS.md")
+		if err != nil {
+			return err
+		}
+		if tracked != "" || exists(filepath.Join(w.Root, "AGENTS.md")) {
+			return nil
+		}
+		if err = appendBlock(info, "# dev-mgmt local instructions", "\n# dev-mgmt local instructions\n/AGENTS.md\n"); err != nil {
+			return err
+		}
+	}
+	path, err := w.path("AGENTS.md")
+	if err != nil {
+		return err
+	}
+	return appendBlock(path, "<!-- dev-mgmt:workspace -->", instructions)
+}
+
+func applyInit(w *workspace, a initArgs) (any, error) {
+	if err := approval(a.Confirm); err != nil {
+		return nil, err
+	}
+	if err := valid(w.Actor); err != nil {
+		return nil, errors.New("初始化需要当前 --session 作为主工作会话")
+	}
+	sfile, err := w.db(sessionsFile)
+	if err != nil {
+		return nil, err
+	}
+	if exists(sfile) {
+		if err = w.require("primary"); err != nil {
+			return nil, err
+		}
+	}
+	var j journal
+	if err = optional(w.read(journalFile, &j)); err != nil {
+		return nil, err
+	}
+	if j.Moves == nil {
+		j.Moves = map[string]string{}
+	}
+	j.State = "in_progress"
+	j.Updated = now()
+	j.Dirty = nil
+	if err = w.save(journalFile, j); err != nil {
+		return nil, err
+	}
+	for _, m := range a.Moves {
+		if err = w.moveOne(m, &j); err != nil {
+			return j, err
+		}
+	}
+	if err = w.setup(); err != nil {
+		return j, err
+	}
+	if err = w.readConfig(); err != nil {
+		return j, err
+	}
+	if !exists(sfile) {
+		if err = w.save(sessionsFile, sessions{Primary: session{ID: w.Actor, Role: "primary", Title: "主工作会话"}}); err != nil {
+			return j, err
+		}
+	}
+	c, err := w.catalog()
+	if err != nil {
+		return j, err
+	}
+	for id, r := range a.Catalog.Repos {
+		if old, ok := c.Repos[id]; ok {
+			if old.Path != r.Path || r.Primary != "" && old.Primary != r.Primary {
+				return j, errors.New("已登记路径或主分支变化，需要单独迁移")
+			}
+			continue
+		}
+		c.Repos[id] = r
+	}
+	for id, r := range a.Catalog.References {
+		if err = valid(id); err != nil {
+			return j, err
+		}
+		if r.Access != "" && r.Access != "read-only" {
+			return j, errors.New("外部参考只读")
+		}
+		r.Access = "read-only"
+		c.References[id] = r
+	}
+	known := map[string]bool{}
+	for id, r := range c.Repos {
+		if err = valid(id); err != nil {
+			return j, err
+		}
+		if _, ok := c.References[id]; ok || known[strings.ToLower(r.Path)] {
+			return j, errors.New("重复仓库路径或参考 ID")
+		}
+		known[strings.ToLower(r.Path)] = true
+		_, probe := a.Catalog.Repos[id]
+		if err = w.validateRepo(&r, probe); err != nil {
+			return j, fmt.Errorf("%s: %w", id, err)
+		}
+		c.Repos[id] = r
+	}
+	if err = w.save("repositories.yaml", c); err != nil {
+		return j, err
+	}
+	if a.Identity != "" {
+		if _, err = useIdentity(w, usePerson{ID: a.Identity, Alias: a.Alias, Confirm: true}); err != nil {
+			return j, err
+		}
+	}
+	if a.Ops != "" {
+		if _, err = bindSession(w, bindArgs{Session: session{ID: a.Ops, Role: "operations", Title: "运维管理"}, Confirm: true}); err != nil {
+			return j, err
+		}
+	}
+	for id, r := range c.Repos {
+		g, e := w.original(r, false)
+		if e != nil {
+			return j, e
+		}
+		clean, e := g.clean(false)
+		if e != nil {
+			return j, e
+		}
+		if !clean {
+			j.Dirty = append(j.Dirty, id)
+			continue
+		}
+		if e = switchPrimary(g, r); e != nil {
+			return j, e
+		}
+		if _, e = w.original(r, true); e != nil {
+			return j, e
+		}
+	}
+	j.State = "configured"
+	if len(j.Dirty) > 0 {
+		j.State = "pending_takeover"
+	}
+	return j, w.save(journalFile, j)
+}
+
+func status(w *workspace, _ empty) (any, error) {
+	result := Object{"root": w.Root, "session": w.Actor}
+	for field, file := range map[string]string{"sessions": sessionsFile, "preview": "state/preview.yaml", "acceptance": "state/acceptance.yaml", "initialization": journalFile, "selection": "operations/preview.yaml", "endpoints": "state/operations/endpoints.yaml"} {
+		var obj Object
+		if err := optional(w.read(file, &obj)); err != nil {
+			return nil, err
+		}
+		result[field] = obj
+	}
+	c, err := w.catalog()
+	if err != nil {
+		return nil, err
+	}
+	repos := Object{}
+	for id, r := range c.Repos {
+		g, e := w.original(r, true)
+		if e != nil {
+			repos[id] = Object{"error": e.Error()}
+			continue
+		}
+		head, e := g.rev("HEAD")
+		if e != nil {
+			return nil, e
+		}
+		clean, e := g.clean(false)
+		if e != nil {
+			return nil, e
+		}
+		state := Object{"head": head, "primary": r.Primary, "base": r.Base, "dirty": !clean}
+		sha, e := w.baseID(id, r, g, r.Base)
+		var last fetched
+		if err := optional(w.read(fetchFile(id, r.Base), &last)); err != nil {
+			return nil, err
+		}
+		if last.SHA != "" {
+			state["last_fetch"] = last
+		}
+		if e != nil {
+			state["warning"] = e.Error()
+		} else {
+			state["base_id"] = sha
+		}
+		repos[id] = state
+	}
+	result["repositories"] = repos
+	tasks, err := w.tasks()
+	if err != nil {
+		return nil, err
+	}
+	result["tasks"] = tasks
+	return result, nil
+}

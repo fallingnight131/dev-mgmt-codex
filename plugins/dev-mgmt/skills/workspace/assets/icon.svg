@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="workspace" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#1366ff"/>
+      <stop offset="1" stop-color="#2420d0"/>
+    </linearGradient>
+  </defs>
+  <path fill="#00bea7" d="M13 73 52 104C59 109.6 69 109.6 76 104L115 73C122 79 121 87 113 93L77 120C69 126 59 126 51 120L15 93C7 87 6 79 13 73Z"/>
+  <path fill="url(#workspace)" d="M52 8C59 2.4 69 2.4 76 8L113 38C122 45.3 122 56.7 113 64L76 94C69 99.6 59 99.6 52 94L15 64C6 56.7 6 45.3 15 38Z"/>
+  <path fill="none" stroke="#fff" stroke-width="10" d="M40 38C40 54 64 51 64 65V78M88 38C88 54 64 51 64 65"/>
+  <g fill="#fff">
+    <circle cx="40" cy="38" r="10.5"/>
+    <circle cx="88" cy="38" r="10.5"/>
+    <circle cx="64" cy="78" r="10.5"/>
+  </g>
+</svg>

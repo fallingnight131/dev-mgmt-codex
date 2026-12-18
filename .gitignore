@@ -1,0 +1,12 @@
+/dev-mgmt
+/dev-mgmt.exe
+/coverage.out
+/coverage.html
+/dist/
+/plugins/dev-mgmt/bin/
+.dev-mgmt/
+.env
+.env.*
+*.pem
+.DS_Store
+Thumbs.db

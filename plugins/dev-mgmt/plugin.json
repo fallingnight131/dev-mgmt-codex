@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dev-mgmt",
+  "version": "0.1.0",
+  "description": "在 Codex 中管理多仓库任务、原生 Git 工作树、共享预览、验收成果和交付。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "开发管理",
+        "brandColor": "#214FEE",
+        "brandColorDark": "#79A6FF",
+        "composerIcon": "./skills/workspace/assets/icon.svg",
+        "logo": "./skills/workspace/assets/logo.svg",
+        "shortDescription": "在一个工作区里组织多仓库开发、联合预览、验收与交付。",
+        "defaultPrompt": [
+          "初始化当前工作区，先展示仓库和待接管任务。",
+          "查看各任务的进展和当前预览版本。",
+          "安排标书导出验收并保留评分表效果图。"
+        ]
+      }
+    }
+  }
+}

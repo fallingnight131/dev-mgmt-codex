@@ -1,0 +1,238 @@
+package dm
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+type pushArgs struct {
+	ID      string `json:"id"`
+	Repo    string `json:"repo"`
+	Account string `json:"account"`
+	Plan    string `json:"plan"`
+	Confirm bool   `json:"confirm"`
+}
+
+func (w *workspace) checkDelivery(t task, id string, g git) error {
+	if e := w.deliveryClear(t.ID); e != nil {
+		return e
+	}
+	tr := t.Repos[id]
+	r, _, e := w.repo(id)
+	if e != nil {
+		return e
+	}
+	d := tr.Delivery
+	personal, e := w.personalBranch()
+	if e != nil {
+		return e
+	}
+	if d.Source == r.Primary || d.Source == d.Target || d.Source == personal || strings.HasPrefix(d.Source, "local/") || tr.Branch == personal || g.branchName(d.Source) != nil || g.branchName(d.Target) != nil {
+		return errors.New("禁止向正式分支、个人主干或未知目标推送")
+	}
+	for _, item := range []struct {
+		tag, remote string
+		push        bool
+	}{{"push", d.PushRemote, true}, {"target", d.TargetRemote, false}, {"push", d.PushRemote, false}} {
+		hash, e := g.remoteHash(item.remote, item.push)
+		if e != nil || hash != tr.Remotes[item.tag] {
+			return errors.New("远端缺失、已变化或读写地址不同，请先核实并重新绑定")
+		}
+	}
+	for _, dep := range t.Depends {
+		p, e := w.task(dep)
+		if e != nil {
+			return e
+		}
+		for _, link := range p.Repos {
+			if link.Merged == "" && p.State != "closed" {
+				return fmt.Errorf("依赖 %s 尚未核实交付", dep)
+			}
+		}
+	}
+	return nil
+}
+func gitPush(w *workspace, in pushArgs) (any, error) {
+	t, g, e := w.writer(in.ID, in.Repo, "")
+	if e != nil {
+		return nil, e
+	}
+	if e = w.checkDelivery(t, in.Repo, g); e != nil {
+		return nil, e
+	}
+	if in.Account == "" || safeText(in.Account) != nil {
+		return nil, errors.New("请先核对远端账号")
+	}
+	tr := t.Repos[in.Repo]
+	d := tr.Delivery
+	head, e := g.rev("HEAD")
+	if e != nil || head == "" || head == tr.Start {
+		return nil, errors.New("没有新提交")
+	}
+	heads, e := g.remoteBranches(d.PushRemote)
+	if e != nil {
+		return nil, e
+	}
+	before := heads[d.Source]
+	result := Object{"task": t.ID, "repo": in.Repo, "head": head, "account": in.Account, "remote_before": before, "binding": tr.Remotes, "delivery": d}
+	if before != "" && before != head {
+		ok, e := g.ancestor(before, head)
+		if e != nil || !ok || before != tr.Pushed {
+			return result, errors.New("远端源分支出现未登记更新，停止推送")
+		}
+	}
+	if tr.Pushed != "" && before == "" {
+		return result, errors.New("登记的远端分支已被删除，停止重建")
+	}
+	upstream := tr.Synced
+	args := []string{"log", "--format=%H%x00%s", "--no-show-signature", head}
+	if upstream != "" {
+		args = append(args, "^"+upstream)
+	}
+	changes, e := g.run(args...)
+	if e != nil {
+		return nil, e
+	}
+	if changes == "" || strings.Contains(changes, "\x00dev-mgmt: local preview only") || safeText(changes) != nil {
+		return nil, errors.New("包含临时预览版本、无独立提交或说明需脱敏")
+	}
+	result["commits"] = strings.ReplaceAll(changes, "\x00", " ")
+	plan := fingerprint(result)
+	result["plan"] = plan
+	if !in.Confirm {
+		return result, nil
+	}
+	if plan != in.Plan {
+		return result, errors.New("PLAN_CHANGED 请核对远端及交付范围")
+	}
+	if before != head {
+		if _, e = g.run("push", "--no-follow-tags", "--recurse-submodules=no", "--porcelain", d.PushRemote, head+":refs/heads/"+d.Source); e != nil {
+			return result, e
+		}
+	}
+	updated, e := g.remoteBranches(d.PushRemote)
+	if e != nil || updated[d.Source] != head {
+		return result, errors.New("未能核实推送回执，先查询远端，不要盲目重试")
+	}
+	tr.Pushed = head
+	if e = t.save(w); e != nil {
+		return result, e
+	}
+	result["verified"] = head
+	return result, w.save("tasks/"+t.ID+"/push/"+in.Repo+"/"+head+".yaml", result)
+}
+
+type reviewArgs struct {
+	ID       string `json:"id"`
+	Repo     string `json:"repo"`
+	Platform string `json:"platform"`
+	Source   string `json:"source_branch"`
+	Target   string `json:"target_branch"`
+	URL      string `json:"url"`
+	Head     string `json:"head"`
+	State    string `json:"state"`
+	Merged   string `json:"merge_commit"`
+	Evidence string `json:"evidence"`
+}
+
+// Network publishing belongs to the authorized GitHub or GitLab client.
+// This command only records a matching, already observed platform receipt.
+func recordReview(w *workspace, in reviewArgs) (any, error) {
+	t, e := w.task(in.ID)
+	if e != nil {
+		return nil, e
+	}
+	if e = w.taskRole(t, "primary"); e != nil {
+		return nil, e
+	}
+	g, e := w.checkout(t, in.Repo, false)
+	if e != nil {
+		return nil, e
+	}
+	tr := t.Repos[in.Repo]
+	d := tr.Delivery
+	if in.Source != d.Source || in.Target != d.Target || !publicLink(in.URL) || in.Head == "" || in.Head != tr.Pushed || in.Evidence == "" || safeObject(in) != nil {
+		return nil, errors.New("回执与已核实推送、目标或平台链接不符")
+	}
+	if !slices.Contains([]string{"github", "gitlab"}, in.Platform) || d.Platform != "" && in.Platform != d.Platform {
+		return nil, errors.New("平台不匹配")
+	}
+	if !slices.Contains([]string{"open", "closed", "merged", "draft"}, in.State) {
+		return nil, errors.New("未知评审状态")
+	}
+	if tr.Review != "" && tr.Review != in.URL {
+		return nil, errors.New("已有关联请求，先核对原链接")
+	}
+	if in.State == "merged" {
+		if !objectID(in.Merged) {
+			return nil, errors.New("需要平台的完整合入提交 ID")
+		}
+		tr.Merged = in.Merged
+	}
+	if head, e := g.rev("HEAD"); e != nil || head != tr.Pushed {
+		return nil, errors.New("当前分支还有尚未交付的提交")
+	}
+	tr.Review = in.URL
+	if e = w.save("tasks/"+t.ID+"/reviews/"+in.Repo+"/"+token()+".yaml", in); e != nil {
+		return nil, e
+	}
+	if e = t.save(w); e != nil {
+		return t, e
+	}
+	return t, nil
+}
+func objectID(s string) bool {
+	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+type bindRemoteArgs struct {
+	ID       string   `json:"id"`
+	Repo     string   `json:"repo"`
+	Revision int      `json:"revision"`
+	Delivery delivery `json:"delivery"`
+	Confirm  bool     `json:"confirm"`
+}
+
+func bindRemote(w *workspace, in bindRemoteArgs) (any, error) {
+	if e := w.require("primary"); e != nil {
+		return nil, e
+	}
+	if e := approval(in.Confirm); e != nil {
+		return nil, e
+	}
+	t, e := w.task(in.ID)
+	if e != nil {
+		return nil, e
+	}
+	if e = stale(in.Revision, t.Rev); e != nil {
+		return nil, e
+	}
+	g, e := w.checkout(t, in.Repo, false)
+	if e != nil {
+		return nil, e
+	}
+	tr := t.Repos[in.Repo]
+	d := in.Delivery
+	if tr.Pushed != "" || tr.Review != "" {
+		return nil, errors.New("分支已有交付记录，不能改写归属")
+	}
+	remote, e := g.remoteHash(d.PushRemote, true)
+	if e != nil {
+		return nil, e
+	}
+	target, e := g.remoteHash(d.TargetRemote, false)
+	if e != nil {
+		return nil, e
+	}
+	tr.Remotes = map[string]string{"push": remote, "target": target}
+	tr.Delivery = d
+	if e = w.checkDelivery(t, in.Repo, g); e != nil {
+		return nil, e
+	}
+	if e = t.save(w); e != nil {
+		return t, e
+	}
+	return t, nil
+}
