@@ -93,8 +93,10 @@ func research(w *workspace, in researchArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if e = os.MkdirAll(assets, 0700); e != nil {
-		return nil, e
+	if st, err := os.Stat(assets); err == nil && !st.IsDir() {
+		return nil, errors.New("调研附件路径已被文件占用")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	// Writing the backup can take time. Recheck the original before replacing it.
 	if in.Expected != "" {

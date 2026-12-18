@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 Codex 中管理多仓库任务、原生 Git 工作树、共享预览、验收成果和交付。",
   "extensions": {
     "com.openai": {

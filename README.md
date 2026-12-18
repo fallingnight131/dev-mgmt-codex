@@ -52,7 +52,8 @@ codex plugin list --marketplace fallingnight-tools --json
 项目根/
 ├── repos/                  内部原仓库
 ├── references/             外部参考或路径登记
-├── docs/research/          每个主题持续维护调研.md
+├── docs/                   项目共享文档
+│   └── README.md           文档导航，分类目录按需创建
 ├── worktrees/
 │   ├── tasks/任务ID/仓库ID/
 │   ├── preview/仓库ID/
@@ -72,6 +73,28 @@ codex plugin list --marketplace fallingnight-tools --json
     ├── local/              本机会话、身份绑定、连接和可选凭据
     └── state/              预览、服务、占用和恢复记录
 ```
+
+### 项目文档
+
+空白工作区初始化后，`docs/` 下只有导航页 `README.md`。首次写入或迁入某类文档时才创建对应目录。已有导航、历史目录和手写内容会保留。若项目根目录本身是 Git 仓库，插件新生成的导航页仅在本机忽略，原有文档的跟踪状态不变。
+
+| 分类 | 收录内容 |
+| --- | --- |
+| `requirements/` | 业务规则、功能需求和已确认的变更 |
+| `research/` | 按主题维护的调研、技术验证和附件 |
+| `design/` | 功能设计、交互流程和数据库设计 |
+| `architecture/` | 系统边界、技术栈和跨仓库依赖 |
+| `interfaces/` | 接口、消息和数据契约 |
+| `decisions/` | 重要决策、备选方案、取舍依据和生效范围 |
+| `testing/` | 验收标准、测试用例和回归清单 |
+| `operations/` | 环境说明、部署、回退和故障处理手册 |
+| `manuals/` | 用户和管理员使用手册 |
+
+例如，第一次调研标书导出时，`research write` 会创建 `docs/research/标书导出/调研.md`。需要记录复现步骤时补充 `技术验证.md`，有附件时再建 `assets/`。其他分类由 Agent 保存实际文档或按确认清单迁移时创建，已有的项目分类也可以继续使用。
+
+业务仓库里已经随代码维护的正式说明保留原位，在导航页引用。外部资料放在 `references/`，任务进度记录到 `.dev-mgmt/tasks/`，实际生成的验收样本和报告放在 `artifacts/`。例如，评分表应显示哪些字段写入验收标准，导出的评分表原件作为验收成果保留。
+
+### 运行约定
 
 - CLI 用 Go 实现，依赖本机 Git。需要支持 `git merge-tree --write-tree` 的 Git，空仓库任务另需支持 `git worktree add --orphan`。本机程序不依赖后台管理服务器。
 - Codex 负责对话、弹框、工作树挂接、会话读写、临时子 Agent 和侧栏浏览器。依客户端能力与用户授权使用。真实 GitHub、GitLab 工单及 PR/MR 通过已授权的连接器、gh、glab 或目标 API 执行。CLI 保存回执，不保存平台登录口令。

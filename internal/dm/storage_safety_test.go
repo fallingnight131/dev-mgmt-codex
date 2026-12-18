@@ -183,7 +183,7 @@ func TestCLIInputAndIsolation(t *testing.T) {
 		t.Fatal("probe wrote data")
 	}
 	s.setup(nil)
-	t.Chdir(s.file("docs/research"))
+	t.Chdir(s.file("docs"))
 	r, e := execute([]string{"status"}, nil)
 	must(t, e)
 	if !samePath(s.dir, r.(Object)["root"].(string)) || r.(Object)["session"] != "lead" {

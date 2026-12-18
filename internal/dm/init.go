@@ -1,6 +1,7 @@
 package dm
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,10 @@ import (
 )
 
 const journalFile = "state/initialization.yaml"
+const docIndexPath = "docs/README.md"
+
+//go:embed docs.md
+var docIndex []byte
 
 func doctor(w *workspace, _ empty) (any, error) {
 	ver, err := w.git(w.Root).run("--version")
@@ -182,7 +187,7 @@ const instructions = `
 <!-- dev-mgmt:workspace -->
 ## 开发管理
 
-本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml 和 .dev-mgmt/repositories.yaml，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。调研文档在 docs/research/。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
+本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml 和 .dev-mgmt/repositories.yaml，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
 
 新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时先建议归入未完结任务或另建任务，弹框确认后再处理。提交用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
 <!-- /dev-mgmt:workspace -->
@@ -198,9 +203,49 @@ func appendBlock(p, marker, block string) error {
 	}
 	return atomic(p, append(b, block...))
 }
+
+func (g git) excludePath() (string, error) {
+	common, err := g.common()
+	if err != nil {
+		return "", err
+	}
+	return within(common, "info/exclude")
+}
+
+// Seed after migrations and branch switches so existing project documentation wins.
+func (w *workspace) seedDocIndex() error {
+	p, err := w.path(docIndexPath)
+	if err != nil {
+		return err
+	}
+	if exists(filepath.Join(filepath.Dir(p), ".git")) {
+		return nil // The docs directory is itself a repository.
+	}
+	if !exists(p) && exists(filepath.Join(w.Root, ".git")) {
+		g := w.git(w.Root)
+		// Respect tracked paths outside a sparse checkout and pending deletions.
+		tracked, err := g.run("ls-files", "--", docIndexPath)
+		if err != nil || tracked != "" {
+			return err
+		}
+		changes, err := g.run("status", "--porcelain=v1", "--", docIndexPath)
+		if err != nil || changes != "" {
+			return err
+		}
+		info, err := g.excludePath()
+		if err != nil {
+			return err
+		}
+		if err = appendBlock(info, "# dev-mgmt local document index", "\n# dev-mgmt local document index\n/"+docIndexPath+"\n"); err != nil {
+			return err
+		}
+	}
+	return seed(p, docIndex)
+}
+
 func (w *workspace) setup() error {
 	hadResearch := exists(filepath.Join(w.Root, "docs", "research"))
-	dirs := []string{"repos", "references/repos", "references/docs", "worktrees/tasks", "worktrees/preview", "worktrees/experiments", "docs/research", "docs/requirements", "docs/design", "docs/operations", "artifacts/acceptance", "artifacts/builds", "artifacts/deliverables", "artifacts/reports", "artifacts/screenshots"}
+	dirs := []string{"repos", "references/repos", "references/docs", "worktrees/tasks", "worktrees/preview", "worktrees/experiments", "artifacts/acceptance", "artifacts/builds", "artifacts/deliverables", "artifacts/reports", "artifacts/screenshots"}
 	for _, d := range []string{"memory/current", "memory/pending", "memory/history", "tasks", "local", "operations/scripts", "operations/profiles", "operations/runbooks", "state/operations", "state/conflicts", "cache", "acceptance", "issues", "artifacts"} {
 		dirs = append(dirs, meta+"/"+d)
 	}
@@ -231,11 +276,7 @@ func (w *workspace) setup() error {
 	}
 	if exists(filepath.Join(w.Root, ".git")) {
 		g := w.git(w.Root)
-		common, err := g.common()
-		if err != nil {
-			return err
-		}
-		info, err := within(common, "info/exclude")
+		info, err := g.excludePath()
 		if err != nil {
 			return err
 		}
@@ -360,6 +401,7 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 			return j, err
 		}
 	}
+	rootPending := false
 	for id, r := range c.Repos {
 		g, e := w.original(r, false)
 		if e != nil {
@@ -371,6 +413,9 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 		}
 		if !clean {
 			j.Dirty = append(j.Dirty, id)
+			if r.Path == "." {
+				rootPending = true
+			}
 			continue
 		}
 		if e = switchPrimary(g, r); e != nil {
@@ -378,6 +423,12 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 		}
 		if _, e = w.original(r, true); e != nil {
 			return j, e
+		}
+	}
+	// A local index could block switching to a primary branch that tracks it.
+	if !rootPending {
+		if err = w.seedDocIndex(); err != nil {
+			return j, err
 		}
 	}
 	j.State = "configured"

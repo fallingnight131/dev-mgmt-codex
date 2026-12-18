@@ -67,7 +67,7 @@
 {"id":"dispatch-1002","target":"dev-1002","summary":"按任务记录继续实现导出","status":"pending"}
 ```
 
-## 需求、进度和调研
+## 需求与进度
 
 任务目录为 `.dev-mgmt/tasks/<ID>/`。负责人持续维护 `requirements.md`、`design.md` 和 `criteria.md`，注明需求提出时间、修订确认时间、来源与影响范围。核对真实 Git、工作树和运行状态后，用 `task progress` 登记每个检查点。读取当前修订号，遇到 `STALE_REVISION` 重新获取并合并。状态可用 developing、paused、blocked、ready、delivered。提交或合入不能代替任务完结。
 
@@ -75,7 +75,13 @@
 {"id":"1002","revision":4,"state":"developing","summary":"后端字段已齐备","next":"前端联调","tests":"接口测试通过","acceptance":"需要联合验证分页"}
 ```
 
-`research write` 输入 `{"topic":"标书导出"}` 创建 `docs/research/标书导出/调研.md`。后续读原文，传完整 `content` 和上次读取的 `expected_sha256`，同步修订冲突条款。长实验步骤传 `type: verification` 写到 `技术验证.md`，附件放在同目录 `assets/`。保留正式文档在业务仓库的原位置并引用。把已验证事实、判断依据和待用户取舍分开写。需要修改代码验证时用 `experiment create` 输入 `{"id":"pagination","repo":"web","confirm":true}`，在返回的独立检出实验。保存结果与复现方法后按授权用 `experiment close`，另附 `evidence`。实验存在本地文件或提交就先核对。
+## 项目文档
+
+先查 `docs/README.md` 和相关仓库，优先沿用已有文档。只在有内容要写入或迁入时建立相应目录。项目公共资料可按用途放在 `docs/` 下的 `requirements/`、`research/`、`design/`、`architecture/`、`interfaces/`、`decisions/`、`testing/`、`operations/` 或 `manuals/`。仓库已有正式文档时，在导航页引用原文，修改通过对应的任务工作树完成。任务进度、运行配置和验收成果仍分别放在 `.dev-mgmt/tasks/`、`.dev-mgmt/operations/` 和 `artifacts/`。
+
+### 调研与实验
+
+`research write` 输入 `{"topic":"标书导出"}` 创建 `docs/research/标书导出/调研.md`。后续读原文，传完整 `content` 和上次读取的 `expected_sha256`，同步修订冲突条款。长实验步骤传 `type: verification` 写到 `技术验证.md`，有附件时再创建主题下的 `assets/` 并保存。把已验证事实、判断依据和待用户取舍分开写。需要修改代码验证时用 `experiment create` 输入 `{"id":"pagination","repo":"web","confirm":true}`，在返回的独立检出实验。保存结果与复现方法后按授权用 `experiment close`，另附 `evidence`。实验存在本地文件或提交就先核对。
 
 实验创建中断时，用原会话和相同的实验 ID、仓库、基线复核。只有先前状态为 `creating`、对应同一原仓库且分离检出的提交仍与原基线相符，才能补记创建完成。已有独立提交或用户编辑必须保留。
 

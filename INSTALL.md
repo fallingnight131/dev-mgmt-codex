@@ -17,13 +17,13 @@
 
 ## 2. 选择并校验发行包
 
-从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 选择平台 ZIP，同时下载同一版本的 `SHA256SUMS`。已下载文件时直接核对。下表以 [v0.1.0](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.0) 为例。GitHub 自动生成的 Source code 压缩包不含编译好的程序。
+从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 选择平台 ZIP，同时下载同一版本的 `SHA256SUMS`。已下载文件时直接核对。下表以 [v0.1.1](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.1) 为例。GitHub 自动生成的 Source code 压缩包不含编译好的程序。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.1.0_windows_amd64.zip` | `dev-mgmt_0.1.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.1.0_darwin_amd64.zip` | `dev-mgmt_0.1.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.1.0_linux_amd64.zip` | `dev-mgmt_0.1.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.1.1_windows_amd64.zip` | `dev-mgmt_0.1.1_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.1.1_darwin_amd64.zip` | `dev-mgmt_0.1.1_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.1.1_linux_amd64.zip` | `dev-mgmt_0.1.1_linux_arm64.zip` |
 
 Windows 可用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 查看系统架构，macOS 与 Linux 可用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 

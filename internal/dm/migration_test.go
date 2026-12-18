@@ -48,6 +48,7 @@ func TestMigrationGuards(t *testing.T) {
 func TestInitUnsafePaths(t *testing.T) {
 	for _, tc := range []struct{ path, kind string }{
 		{"repos", "file"}, {"references", "link"}, {meta + "/services.yaml", "dir"},
+		{"docs", "link"}, {"docs", "file"}, {docIndexPath, "dir"}, {docIndexPath, "link"},
 		{meta + "/services.yaml", "link"}, {"AGENTS.md", "link"}, {meta + "/local", "link"},
 		{".git", "file"}, {".git/info/exclude", "dir"}, {".git/info", "link"},
 	} {
