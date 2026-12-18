@@ -17,7 +17,7 @@
 ## 创建正式提交
 
 1. 用户明确要求提交后，检查所有暂存、未暂存、新增、删除和手工修改。按指定范围保留无关工作和暂存状态。清理本轮确认无用的调试代码、临时脚本、一次性测试，保留回归用例。归属不清或可能丢失成果时先保留并集中核对。
-2. 核验项目默认身份、仓库覆盖和本次临时身份。标题用 `type(scope): 描述`，英文类型和作用域后接半角冒号和一个空格。`commit.language: user` 默认让描述与正文使用用户本次交流的语言，勿跟随工单、代码或操作系统的语言。示例为 `feat(agent): 展示智能体工作流程并按权限区分概况和业务记录`。用户说英语时可写 `feat(agent): Show the workflow and separate views by permission`。按本次明确指定、仓库 `overrides.commit.language`、项目 `commit.language` 的顺序核对。一次性指定语言时传 `language`（如 `en-US`），不改持久配置。按逻辑完整性拆分，逐仓库运行格式检查、编译、测试或其他适用验证。
+2. 核验项目默认身份、仓库覆盖和本次临时身份。先核对项目裁决和仓库 `overrides.commit`。采用 `custom` 时按用户已确认的规范组织并人工核验标题，缺省 `conventional` 标题用 `type(scope): 描述`，英文类型和作用域后接半角冒号和一个空格。`commit.language: user` 默认让描述与正文使用用户本次交流的语言，勿跟随工单、代码或操作系统的语言。示例为 `feat(agent): 展示智能体工作流程并按权限区分概况和业务记录`。用户说英语时可写 `feat(agent): Show the workflow and separate views by permission`。按本次明确指定、仓库 `overrides.commit.language`、项目 `commit.language` 的顺序核对。一次性指定语言时传 `language`（如 `en-US`），不改持久配置。按逻辑完整性拆分，逐仓库运行格式检查、编译、测试或其他适用验证。
 3. 用 `git commit` 预检。选定完整文件传 files，仅提交真实暂存区时用 `staged: true` 代替 files。部分暂存文件先保留边界，必要时按用户范围单独处理。单次身份覆盖用 `identity` 指定身份库 ID。核对返回的计划、作者、内容、分支、范围和测试说明，在**同一请求**补上 plan 和 confirm 执行。计划发生变化则重读差异，不能直接重放。逐项核对作者、提交者、实际提交 ID 和剩余改动。
 
 ```json

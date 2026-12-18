@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.1.2"
+const Version = "0.1.3"
 
 type Object = map[string]any
 type empty struct{}
@@ -232,10 +232,15 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if name != "init apply" && !w.initialized() {
 		return nil, errors.New("NOT_INITIALIZED 请先运行 init plan")
 	}
-	if name == "init apply" {
-		var c confirmation
-		if json.Unmarshal(data, &c) != nil || !c.Confirm {
-			return nil, approval(false)
+	// An incomplete choice must not even create a workspace lock directory.
+	// Recheck the plan under the workspace lock before the first mutation.
+	if name == "init apply" && !w.initialized() {
+		var a initArgs
+		if err = decode(data, &a); err != nil {
+			return nil, err
+		}
+		if _, err = w.confirmInit(a); err != nil {
+			return nil, err
 		}
 	}
 	unlock, err := w.lock("workspace")

@@ -107,10 +107,49 @@ func (s sandbox) repo(id, b string) string {
 	gitTest(t, p, "commit", "-qm", "fixture")
 	return p
 }
+
+// Fixture projects use the organize workflow. Explicitly resolve only known
+// test branches; any new kind of prompt should fail the setup.
+func (s sandbox) initInput(in Object) Object {
+	s.t.Helper()
+	a := Object{"mode": organizeMode}
+	for k, v := range in {
+		if k != "confirm" && k != "plan" && k != "answers" {
+			a[k] = v
+		}
+	}
+	plan := s.ok("lead", "init plan", a)
+	answers := Object{}
+	for _, raw := range plan["conflicts"].([]any) {
+		q := raw.(Object)
+		id := q["id"].(string)
+		switch {
+		case strings.HasPrefix(id, "branch:"):
+			answers[id] = "adopt"
+			for _, opt := range q["options"].([]any) {
+				if opt == "switch_primary" {
+					answers[id] = opt
+				}
+			}
+		case strings.HasPrefix(id, "setting:"):
+			answers[id] = q["options"].([]any)[0]
+		default:
+			s.t.Fatalf("unexpected fixture choice %v", q)
+		}
+	}
+	a["plan"], a["answers"], a["confirm"] = plan["plan"], answers, true
+	return a
+}
+
+func (s sandbox) initProject(in Object) Object {
+	s.t.Helper()
+	return s.ok("lead", "init apply", s.initInput(in))
+}
+
 func (s sandbox) setup(repos Object) Object {
 	s.t.Helper()
 	s.ok("lead", "identity add", Object{"id": "test", "name": "Tester", "email": "test@example.invalid", "confirm": true})
-	return s.ok("lead", "init apply", Object{"confirm": true, "default_identity": "test", "operations_session": "ops", "catalog": Object{"repositories": repos}})
+	return s.initProject(Object{"default_identity": "test", "operations_session": "ops", "catalog": Object{"repositories": repos}})
 }
 func TestInit(t *testing.T) {
 	s := lab(t)
@@ -130,13 +169,13 @@ func TestInit(t *testing.T) {
 	}
 	req := Object{"moves": []Object{{"from": "notes.md", "to": "docs/research/notes.md"}}, "confirm": true}
 	for range 2 {
-		s.ok("lead", "init apply", req)
+		s.initProject(req)
 	}
 	rules := content(t, s.file("AGENTS.md"))
-	if !strings.HasPrefix(rules, "initial rules") || strings.Count(rules, "<!-- dev-mgmt:workspace -->") != 1 || content(t, s.file("docs/research/notes.md")) != "my notes" {
+	if rules != "initial rules\n" || content(t, s.file("docs/research/notes.md")) != "my notes" {
 		t.Fatal("migration")
 	}
-	s.fail("lead", "init apply", Object{"confirm": true, "moves": []Object{{"from": "../gitconfig", "to": "docs/g"}}})
+	s.fail("lead", "init plan", Object{"mode": organizeMode, "moves": []Object{{"from": "../gitconfig", "to": "docs/g"}}})
 	s.fail("other", "identity use", Object{"id": "test", "confirm": true})
 	s.fail("lead", "identity add", Object{"id": "test", "name": "other", "email": "other@example.invalid", "confirm": true})
 	if got := gitTest(t, p, "config", "user.name"); got != "Wrong Default" {
@@ -182,7 +221,7 @@ func TestExactRemote(t *testing.T) {
 	if heads["main"] != nil || heads["release/2.x"] == nil {
 		t.Fatal(heads)
 	}
-	s.fail("lead", "init apply", Object{"confirm": true, "catalog": Object{"repositories": Object{"app": Object{"path": "repos/app", "primary_branch": "release"}}}})
+	s.fail("lead", "init apply", s.initInput(Object{"catalog": Object{"repositories": Object{"app": Object{"path": "repos/app", "primary_branch": "release"}}}}))
 	s.setup(Object{"app": Object{"path": "repos/app", "primary_branch": "release/2.x"}})
 	if gitTest(t, p, "for-each-ref", "refs/remotes") != "" {
 		t.Fatal("automatic fetch")

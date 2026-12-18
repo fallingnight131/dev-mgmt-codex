@@ -45,6 +45,22 @@ func TestMigrationGuards(t *testing.T) {
 	}
 }
 
+func attemptInit(w *workspace, a initArgs) (any, error) {
+	a.Mode = organizeMode
+	// Take a new read-only snapshot without consuming the fault that
+	// the caller intends to inject during execution.
+	probe, err := openWorkspace(w.Root, w.Actor)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := probe.reviewInit(a)
+	if err != nil {
+		return nil, err
+	}
+	a.Plan = plan.Plan
+	return applyInit(w, a)
+}
+
 func TestInitUnsafePaths(t *testing.T) {
 	for _, tc := range []struct{ path, kind string }{
 		{"repos", "file"}, {"references", "link"}, {meta + "/services.yaml", "dir"},
@@ -69,7 +85,7 @@ func TestInitUnsafePaths(t *testing.T) {
 			case "link":
 				linkDir(t, outside, p)
 			}
-			_, e := applyInit(w, initArgs{Confirm: true})
+			_, e := attemptInit(w, initArgs{Confirm: true})
 			wantError(t, e, "")
 			if files, e := os.ReadDir(outside); e != nil || len(files) > 0 {
 				t.Fatal("followed external path")
@@ -84,18 +100,18 @@ func TestInitConstraints(t *testing.T) {
 	s := lab(t)
 	w := s.workspace("lead")
 	a := initArgs{Confirm: true}
-	_, e := applyInit(w, initArgs{})
+	_, e := attemptInit(w, initArgs{})
 	wantError(t, e, "REQUIRES_CONFIRMATION")
-	_, e = applyInit(s.workspace(""), a)
+	_, e = attemptInit(s.workspace(""), a)
 	wantError(t, e, "--session")
 	for _, name := range []string{journalFile, sessionsFile, "repositories.yaml"} {
-		_, e = applyInit(rejectRecord(t, w, name, 1), a)
+		_, e = attemptInit(rejectRecord(t, w, name, 1), a)
 		wantError(t, e, errInterrupted.Error())
 	}
 	for _, name := range []string{journalFile, "workspace.yaml", "repositories.yaml"} {
-		brokenRecord(t, w, name, func() error { _, e := applyInit(w, a); return e })
+		brokenRecord(t, w, name, func() error { _, e := attemptInit(w, a); return e })
 	}
-	_, e = applyInit(s.workspace("stranger"), a)
+	_, e = attemptInit(s.workspace("stranger"), a)
 	wantError(t, e, "职责")
 	for _, in := range []initArgs{
 		{Identity: "no-such-id"}, {Ops: "lead"},
@@ -105,14 +121,14 @@ func TestInitConstraints(t *testing.T) {
 		{Catalog: catalog{Repos: map[string]repository{"both": {}}, References: map[string]reference{"both": {}}}},
 	} {
 		in.Confirm = true
-		if _, e := applyInit(w, in); e == nil {
+		if _, e := attemptInit(w, in); e == nil {
 			t.Fatal("invalid config accepted", in)
 		}
 	}
 	p := s.repo("repo", "main")
 	a.Catalog = catalog{Repos: map[string]repository{"repo": {Path: "repos/repo"}}, References: map[string]reference{"other": {Path: "../existing"}}}
 	for range 2 {
-		_, e = applyInit(w, a)
+		_, e = attemptInit(w, a)
 		must(t, e)
 	}
 	cat, e := w.catalog()
@@ -124,14 +140,14 @@ func TestInitConstraints(t *testing.T) {
 		cmd string
 		n   int
 	}{{"status", 1}, {"symbolic-ref", 1}, {"symbolic-ref", 2}, {"rev-parse", 4}} {
-		_, e = applyInit(rejectGit(t, w, tc.n, tc.cmd), a)
+		_, e = attemptInit(rejectGit(t, w, tc.n, tc.cmd), a)
 		wantError(t, e, errInterrupted.Error())
 		if gitTest(t, p, "branch", "--show-current") != "main" {
 			t.Fatal("unexpected switch")
 		}
 	}
 	a.Catalog.Repos["repo"] = repository{Path: "repos/other"}
-	_, e = applyInit(w, a)
+	_, e = attemptInit(w, a)
 	wantError(t, e, "单独迁移")
 }
 
@@ -166,8 +182,8 @@ func TestExistingProjectRules(t *testing.T) {
 	write(t, s.file("AGENTS.md"), "do not edit")
 	gitTest(t, s.dir, "add", "AGENTS.md")
 	w := s.workspace("lead")
-	wantError(t, rejectGit(t, w, 1, "ls-files").setup(), errInterrupted.Error())
-	must(t, w.setup())
+	wantError(t, rejectGit(t, w, 1, "ls-files").seedInstructions(), errInterrupted.Error())
+	must(t, w.seedInstructions())
 	if content(t, s.file("AGENTS.md")) != "do not edit" {
 		t.Fatal("tracked rules replaced")
 	}

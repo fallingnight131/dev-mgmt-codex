@@ -47,7 +47,7 @@ func doctor(w *workspace, _ empty) (any, error) {
 	return Object{"root": w.Root, "initialized": w.initialized(), "os": runtime.GOOS, "arch": runtime.GOARCH, "codex_cli": codex == nil, "git": ver}, nil
 }
 
-func planInit(w *workspace, _ empty) (any, error) {
+func initInventory(w *workspace) (Object, error) {
 	dirs := map[string]Object{}
 	var loose []string
 	err := filepath.WalkDir(w.Root, func(p string, d fs.DirEntry, err error) error {
@@ -82,7 +82,7 @@ func planInit(w *workspace, _ empty) (any, error) {
 		return nil, err
 	}
 	return Object{"root": w.Root, "initialized": w.initialized(), "repositories": dirs, "top_level": loose,
-		"depth_limit": 6, "next": "核对内部仓库、外部引用、主分支、交接任务、身份、文件迁移与历史会话。确认后执行 init apply。"}, nil
+		"depth_limit": 6}, nil
 }
 
 type move struct {
@@ -90,18 +90,25 @@ type move struct {
 	To   string `json:"to"`
 }
 type journal struct {
-	State   string            `json:"state"`
-	Moves   map[string]string `json:"moves"`
-	Dirty   []string          `json:"dirty_originals" yaml:"dirty_originals"`
-	Updated string            `json:"updated"`
+	Mode     string            `json:"mode"`
+	Handoffs map[string]string `json:"handoffs,omitempty" yaml:"handoffs,omitempty"`
+	State    string            `json:"state"`
+	Moves    map[string]string `json:"moves"`
+	Dirty    []string          `json:"dirty_originals" yaml:"dirty_originals"`
+	Updated  string            `json:"updated"`
 }
 type initArgs struct {
-	Confirm  bool    `json:"confirm"`
-	Catalog  catalog `json:"catalog"`
-	Moves    []move  `json:"moves"`
-	Identity string  `json:"default_identity"`
-	Alias    string  `json:"alias"`
-	Ops      string  `json:"operations_session"`
+	Mode      string            `json:"mode"`
+	Plan      string            `json:"plan"`
+	Answers   map[string]string `json:"answers"`
+	Rules     []string          `json:"rules"`
+	Conflicts []initQuestion    `json:"conflicts"`
+	Confirm   bool              `json:"confirm"`
+	Catalog   catalog           `json:"catalog"`
+	Moves     []move            `json:"moves"`
+	Identity  string            `json:"default_identity"`
+	Alias     string            `json:"alias"`
+	Ops       string            `json:"operations_session"`
 }
 
 func (w *workspace) moveOne(m move, j *journal) error {
@@ -187,11 +194,11 @@ const instructions = `
 <!-- dev-mgmt:workspace -->
 ## 开发管理
 
-本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml 和 .dev-mgmt/repositories.yaml，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
+本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml、.dev-mgmt/repositories.yaml 和 .dev-mgmt/conventions.yaml。核对工作区、仓库与模块规范原文及已确认的冲突选择，规范变化时重新核对，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
 
 项目运行、安装依赖和测试前，用 dev-mgmt workspace env 取得子进程路径。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储，用户明确指定外部输出时遵从该路径。不要把项目文件散落在盘符根目录或用户目录。
 
-新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时先建议归入未完结任务或另建任务，弹框确认后再处理。提交用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
+新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时先建议归入未完结任务或另建任务，弹框确认后再处理。沿用项目已确认的提交规范。缺省用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
 <!-- /dev-mgmt:workspace -->
 `
 
@@ -245,9 +252,14 @@ func (w *workspace) seedDocIndex() error {
 	return seed(p, docIndex)
 }
 
-func (w *workspace) setup() error {
+func (w *workspace) setup(mode string) error {
 	hadResearch := exists(filepath.Join(w.Root, "docs", "research"))
+	hadWorktrees := exists(filepath.Join(w.Root, "worktrees"))
+	hadArtifacts := exists(filepath.Join(w.Root, "artifacts"))
 	dirs := []string{"repos", "references/repos", "references/docs", "worktrees/tasks", "worktrees/preview", "worktrees/experiments", "artifacts/acceptance", "artifacts/builds", "artifacts/deliverables", "artifacts/reports", "artifacts/screenshots"}
+	if mode == inPlaceMode {
+		dirs = []string{"worktrees/tasks", "worktrees/preview", "worktrees/experiments"}
+	}
 	for _, d := range []string{"memory/current", "memory/pending", "memory/history", "tasks", "local", "operations/scripts", "operations/profiles", "operations/runbooks", "state/operations", "state/conflicts", "cache", "acceptance", "issues", "artifacts"} {
 		dirs = append(dirs, meta+"/"+d)
 	}
@@ -283,37 +295,70 @@ func (w *workspace) setup() error {
 			return err
 		}
 		extra := ""
-		if !hadResearch {
+		if !hadWorktrees {
+			extra += "/worktrees/\n"
+		}
+		if mode != inPlaceMode && !hadArtifacts {
+			extra += "/artifacts/\n"
+		}
+		if mode != inPlaceMode && !hadResearch {
 			extra += "/docs/research/\n"
 		}
-		if err = appendBlock(info, "# dev-mgmt workspace", "\n# dev-mgmt workspace\n/.dev-mgmt/\n/worktrees/\n/artifacts/\n"+extra); err != nil {
-			return err
-		}
-		tracked, err := g.run("ls-files", "--", "AGENTS.md")
+		return appendBlock(info, "# dev-mgmt workspace", "\n# dev-mgmt workspace\n/.dev-mgmt/\n"+extra)
+	}
+	return nil
+}
+
+// Delay optional entry points until the actual primary checkout is known.
+func (w *workspace) seedInstructions() error {
+	if exists(filepath.Join(w.Root, ".git")) {
+		g := w.git(w.Root)
+		tracked, err := g.run("ls-files", "--", "AGENTS.md", "AGENTS.override.md")
 		if err != nil {
 			return err
 		}
-		if tracked != "" || exists(filepath.Join(w.Root, "AGENTS.md")) {
+		if tracked != "" || exists(filepath.Join(w.Root, "AGENTS.md")) || exists(filepath.Join(w.Root, "AGENTS.override.md")) {
 			return nil
+		}
+		info, err := g.excludePath()
+		if err != nil {
+			return err
 		}
 		if err = appendBlock(info, "# dev-mgmt local instructions", "\n# dev-mgmt local instructions\n/AGENTS.md\n"); err != nil {
 			return err
+		}
+	}
+	entries, err := os.ReadDir(w.Root)
+	if err != nil {
+		return err
+	}
+	for _, f := range entries {
+		if strings.EqualFold(f.Name(), "AGENTS.override.md") {
+			return nil
+		}
+		if strings.EqualFold(f.Name(), "AGENTS.md") {
+			if !f.Type().IsRegular() {
+				return errors.New("已有规范不是普通文件，请先核对")
+			}
+			return nil
 		}
 	}
 	path, err := w.path("AGENTS.md")
 	if err != nil {
 		return err
 	}
-	return appendBlock(path, "<!-- dev-mgmt:workspace -->", instructions)
+	return seed(path, []byte(instructions))
 }
 
 func applyInit(w *workspace, a initArgs) (any, error) {
-	if err := approval(a.Confirm); err != nil {
+	review, err := w.confirmInit(a)
+	if err != nil {
 		return nil, err
 	}
-	if err := valid(w.Actor); err != nil {
-		return nil, errors.New("初始化需要当前 --session 作为主工作会话")
-	}
+	return w.applyReviewedInit(a, review)
+}
+
+func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error) {
 	sfile, err := w.db(sessionsFile)
 	if err != nil {
 		return nil, err
@@ -330,6 +375,8 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 	if j.Moves == nil {
 		j.Moves = map[string]string{}
 	}
+	j.Mode = review.Index.Mode
+	j.Handoffs = map[string]string{}
 	j.State = "in_progress"
 	j.Updated = now()
 	j.Dirty = nil
@@ -341,7 +388,7 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 			return j, err
 		}
 	}
-	if err = w.setup(); err != nil {
+	if err = w.setup(j.Mode); err != nil {
 		return j, err
 	}
 	if err = w.readConfig(); err != nil {
@@ -352,38 +399,8 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 			return j, err
 		}
 	}
-	c, err := w.catalog()
-	if err != nil {
-		return j, err
-	}
-	for id, r := range a.Catalog.Repos {
-		if old, ok := c.Repos[id]; ok {
-			if old.Path != r.Path || r.Primary != "" && old.Primary != r.Primary {
-				return j, errors.New("已登记路径或主分支变化，需要单独迁移")
-			}
-			continue
-		}
-		c.Repos[id] = r
-	}
-	for id, r := range a.Catalog.References {
-		if err = valid(id); err != nil {
-			return j, err
-		}
-		if r.Access != "" && r.Access != "read-only" {
-			return j, errors.New("外部参考只读")
-		}
-		r.Access = "read-only"
-		c.References[id] = r
-	}
-	known := map[string]bool{}
+	c := review.Catalog
 	for id, r := range c.Repos {
-		if err = valid(id); err != nil {
-			return j, err
-		}
-		if _, ok := c.References[id]; ok || known[strings.ToLower(r.Path)] {
-			return j, errors.New("重复仓库路径或参考 ID")
-		}
-		known[strings.ToLower(r.Path)] = true
 		_, probe := a.Catalog.Repos[id]
 		if err = w.validateRepo(&r, probe); err != nil {
 			return j, fmt.Errorf("%s: %w", id, err)
@@ -413,12 +430,32 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 		if e != nil {
 			return j, e
 		}
-		if !clean {
-			j.Dirty = append(j.Dirty, id)
+		branch, e := g.branch()
+		if e != nil {
+			return j, e
+		}
+		choice := a.Answers["branch:"+id]
+		if !clean || branch != r.Primary && choice != "switch_primary" {
+			if !clean {
+				j.Dirty = append(j.Dirty, id)
+			}
+			if choice == "" || choice == "switch_primary" {
+				choice = "defer"
+			}
+			j.Handoffs[id] = choice
 			if r.Path == "." {
 				rootPending = true
 			}
 			continue
+		}
+		if branch != r.Primary {
+			latest, e := reviewBranch(g)
+			if e != nil {
+				return j, e
+			}
+			if latest != review.Branches[id] {
+				return j, errors.New("STALE_PLAN 交接前分支状态发生变化")
+			}
 		}
 		if e = switchPrimary(g, r); e != nil {
 			return j, e
@@ -428,13 +465,20 @@ func applyInit(w *workspace, a initArgs) (any, error) {
 		}
 	}
 	// A local index could block switching to a primary branch that tracks it.
-	if !rootPending {
+	if !rootPending && j.Mode != inPlaceMode {
+		if err = w.seedInstructions(); err != nil {
+			return j, err
+		}
 		if err = w.seedDocIndex(); err != nil {
 			return j, err
 		}
 	}
+	if err = w.saveConventions(review.Index, a.Moves); err != nil {
+		return j, err
+	}
+	slices.Sort(j.Dirty)
 	j.State = "configured"
-	if len(j.Dirty) > 0 {
+	if len(j.Handoffs) > 0 {
 		j.State = "pending_takeover"
 	}
 	return j, w.save(journalFile, j)
@@ -485,6 +529,10 @@ func status(w *workspace, _ empty) (any, error) {
 		repos[id] = state
 	}
 	result["repositories"] = repos
+	result["conventions"], err = w.conventionStatus()
+	if err != nil {
+		return nil, err
+	}
 	tasks, err := w.tasks()
 	if err != nil {
 		return nil, err

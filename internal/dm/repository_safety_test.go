@@ -106,7 +106,7 @@ func TestRepositoryInspectionFailures(t *testing.T) {
 	}
 	missing := *w
 	missing.Root = s.file("absent")
-	_, e = planInit(&missing, empty{})
+	_, e = planInit(&missing, initArgs{})
 	if !os.IsNotExist(e) {
 		t.Fatal(e)
 	}
@@ -114,7 +114,7 @@ func TestRepositoryInspectionFailures(t *testing.T) {
 	elsewhere := t.TempDir()
 	gitTest(t, elsewhere, "init", "-q")
 	linkDir(t, elsewhere, s.file("shortcut"))
-	v, e := planInit(w, empty{})
+	v, e := planInit(w, initArgs{})
 	must(t, e)
 	if v.(Object)["repositories"].(map[string]Object)["shortcut"] != nil {
 		t.Fatal("inspected an external repository")

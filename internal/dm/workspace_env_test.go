@@ -78,7 +78,7 @@ func TestWorkspaceEnv(t *testing.T) {
 			t.Fatal("unexpected service isolation")
 		}
 	}
-	s.ok("lead", "init apply", Object{"confirm": true})
+	s.initProject(nil)
 	if get("ops", "local", "api")["DEV_MGMT_DATA_DIR"] != first["DEV_MGMT_DATA_DIR"] || content(t, db) != "persist" {
 		t.Fatal("lost persistent data")
 	}

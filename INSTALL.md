@@ -31,13 +31,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应的 ZIP 和同一版本的 `SHA256SUMS`。下表以 [v0.1.2](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.2) 为例。GitHub 的 Source code 压缩包没有编译好的程序。开发仓库的 `plugins/dev-mgmt/` 布局只用于源码开发和构建。
+从 [最新正式 Release](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应的 ZIP 和同一版本的 `SHA256SUMS`。下表以 [v0.1.3](https://github.com/fallingnight131/dev-mgmt-codex/releases/tag/v0.1.3) 为例。GitHub 的 Source code 压缩包没有编译好的程序。开发仓库的 `plugins/dev-mgmt/` 布局只用于源码开发和构建。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.1.2_windows_amd64.zip` | `dev-mgmt_0.1.2_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.1.2_darwin_amd64.zip` | `dev-mgmt_0.1.2_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.1.2_linux_amd64.zip` | `dev-mgmt_0.1.2_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.1.3_windows_amd64.zip` | `dev-mgmt_0.1.3_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.1.3_darwin_amd64.zip` | `dev-mgmt_0.1.3_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.1.3_linux_amd64.zip` | `dev-mgmt_0.1.3_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算 ZIP 的摘要，要求校验清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -93,6 +93,12 @@ codex plugin list --marketplace fallingnight-tools --json
 - 新会话或刷新后的 `skills/list` 应发现唯一启用的 `dev-mgmt:workspace`，来源和图标位于已安装的副本内。对照迁移前清单，确认其他插件的来源、文件、版本和启用状态未变。报告当前版本、路径和验证结果。
 - 后续升级替换个人插件目录并合并本插件条目，然后重新执行第 4、5 步。`marketplace upgrade` 不负责更新本地 ZIP。Windows 快速重复安装若报告 `failed to back up plugin cache entry` 和 `os error 5`，先检查本插件是否被占用，稍候再重试，最多两次。不要强制结束其他程序。
 - 升级失败时，只回退本次触及的文件和登记。复核备份及期间的用户修改，保留新增内容。恢复旧目录和本插件原条目，必要时用 `codex plugin marketplace add "<旧独立市场绝对路径>" --json` 恢复原先的独立来源，按原 ID 重新安装并复核。不清空整个个人清单或缓存。
+
+### 从 v0.1.2 升级
+
+v0.1.2 已使用个人目录。复用现有市场和插件 ID，按上面的步骤只更新本插件，清单条目相同时保留原文件。无需解除个人市场登记。升级后原项目可以继续使用，安装本身不触发初始化、改写 `AGENTS.md` 或切分支。
+
+首次接入项目时，按[项目接管指引](https://github.com/fallingnight131/dev-mgmt-codex/blob/v0.1.3/plugins/dev-mgmt/skills/workspace/references/setup.md)由用户选择模式并裁决冲突。使用 CLI 的已有脚本也需要先执行 `init plan`，将实际计划标识和选择传给 `init apply`。单独传 `confirm: true` 不足以执行新版初始化。
 
 ## 6. 卸载
 

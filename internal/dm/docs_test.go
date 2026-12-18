@@ -50,7 +50,7 @@ func TestDocsOnDemand(t *testing.T) {
 	write(t, s.file("产品选型.md"), "保留原文\n")
 	req := Object{"confirm": true, "moves": []move{{"产品选型.md", "docs/requirements/产品选型.md"}}}
 	for range 2 {
-		s.ok("lead", "init apply", req)
+		s.initProject(req)
 		check("README.md", "requirements", "research")
 		if content(t, s.file(docIndexPath)) != "自定义导航\n" || content(t, s.file("docs/requirements/产品选型.md")) != "保留原文\n" {
 			t.Fatal("setup overwrote an edited index or migrated document")
@@ -63,7 +63,7 @@ func TestDocsExisting(t *testing.T) {
 	write(t, s.file("导航.md"), "手写导航\n")
 	write(t, s.file("docs/业务/方案.md"), "已有分类\n")
 	must(t, os.MkdirAll(s.file("docs/design"), 0700))
-	s.ok("lead", "init apply", Object{"confirm": true, "moves": []move{{"导航.md", docIndexPath}}})
+	s.initProject(Object{"confirm": true, "moves": []move{{"导航.md", docIndexPath}}})
 	if content(t, s.file(docIndexPath)) != "手写导航\n" || content(t, s.file("docs/业务/方案.md")) != "已有分类\n" || !exists(s.file("docs/design")) {
 		t.Fatal("lost migrated index or existing directories")
 	}
@@ -106,7 +106,7 @@ func TestDocsPendingRoot(t *testing.T) {
 		t.Fatal("must leave room for main's index during takeover")
 	}
 	s.ok("lead", "task adopt", Object{"id": "1", "title": "接管", "repositories": Object{"app": Object{"branch": "feat/unfinished"}}, "confirm": true})
-	s.ok("lead", "init apply", Object{"confirm": true})
+	s.initProject(Object{"confirm": true})
 	if content(t, s.file(docIndexPath)) != "main index\n" || content(t, s.file("worktrees/tasks/1/app/unfinished.txt")) != "in progress" {
 		t.Fatal("lost the primary index or the task's changes")
 	}

@@ -47,14 +47,14 @@ func TestInterruptedOperation(t *testing.T) {
 		s := lab(t)
 		write(t, s.file("notes.md"), "one copy\n")
 		input := Object{"confirm": true, "moves": []move{{"notes.md", "docs/notes.md"}}}
-		s.interrupt("lead", "init apply", input, journalFile, 3)
+		s.interrupt("lead", "init apply", s.initInput(input), journalFile, 3)
 		var j journal
 		must(t, s.workspace("lead").read(journalFile, &j))
 		if j.Moves["notes.md -> docs/notes.md"] != "moving" || exists(s.file("notes.md")) || content(t, s.file("docs/notes.md")) != "one copy\n" {
 			t.Fatal("bad migration checkpoint")
 		}
 		for range 2 {
-			if s.ok("lead", "init apply", input)["state"] != "configured" {
+			if s.initProject(input)["state"] != "configured" {
 				t.Fatal("did not resume")
 			}
 		}
@@ -63,7 +63,7 @@ func TestInterruptedOperation(t *testing.T) {
 			t.Fatal("migration not idempotent")
 		}
 		write(t, s.file("notes.md"), "new user file")
-		s.fail("lead", "init apply", input)
+		s.fail("lead", "init plan", Object{"mode": organizeMode, "moves": input["moves"]})
 		if content(t, s.file("notes.md")) != "new user file" || content(t, s.file("docs/notes.md")) != "one copy\n" {
 			t.Fatal("overwrote a file on replay")
 		}
