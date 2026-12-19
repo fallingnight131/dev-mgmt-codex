@@ -33,6 +33,7 @@ var bundlePaths = []string{
 	skillDir + "assets/icon.svg",
 	skillDir + "assets/logo.svg",
 	skillDir + "references/acceptance.md",
+	skillDir + "references/figures.md",
 	skillDir + "references/delivery.md",
 	skillDir + "references/operations.md",
 	skillDir + "references/rotation.md",

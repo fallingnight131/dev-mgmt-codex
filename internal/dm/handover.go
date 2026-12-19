@@ -107,6 +107,11 @@ func historySession(w *workspace, in historical) (any, error) {
 			}
 		}
 	}
+	if in.Clear && in.State != "already_archived" {
+		if err := w.pictureClear(session{ID: in.Session}); err != nil {
+			return old, err
+		}
+	}
 	if in.State == "archived" {
 		d, err := w.desktopRecord()
 		if err != nil {

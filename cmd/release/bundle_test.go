@@ -35,7 +35,7 @@ func TestBundleInputs(t *testing.T) {
 	}
 	files, err := loadBundle(dir)
 	must(t, err)
-	if len(files) != 15 || len(files) != len(bundlePaths) {
+	if len(files) != 16 || len(files) != len(bundlePaths) {
 		t.Fatalf("unexpected bundle contents (%d files)", len(files))
 	}
 	for _, tc := range []struct{ name, before, after string }{
@@ -125,7 +125,7 @@ func TestNativeArchive(t *testing.T) {
 				cat.Plugins[0].Source.Source != "local" || cat.Plugins[0].Source.Path != "./.codex/plugins/dev-mgmt" {
 				t.Fatal("incorrect personal marketplace template")
 			}
-			if len(reader.File) != 16 || !bytes.Contains(files[catalogPath], []byte(`"./plugins/dev-mgmt"`)) {
+			if len(reader.File) != len(bundlePaths)+1 || !bytes.Contains(files[catalogPath], []byte(`"./plugins/dev-mgmt"`)) {
 				t.Fatal("wrong archive size or modified repo catalog")
 			}
 			for _, f := range reader.File {

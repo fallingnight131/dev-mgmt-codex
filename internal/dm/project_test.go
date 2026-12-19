@@ -23,7 +23,7 @@ func TestProjectPreview(t *testing.T) {
 			if e != nil || d.IsDir() {
 				return e
 			}
-			if d.Type()&fs.ModeSymlink != 0 || !slices.Contains([]string{".go", ".sum", ".md", ".json", ".yaml", ".mod", ".svg"}, filepath.Ext(p)) {
+			if d.Type()&fs.ModeSymlink != 0 || !slices.Contains([]string{".go", ".sum", ".md", ".json", ".yaml", ".mod", ".svg", ".html"}, filepath.Ext(p)) {
 				return nil
 			}
 			rel, e := filepath.Rel(filepath.Join("..", ".."), p)

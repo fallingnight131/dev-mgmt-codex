@@ -203,6 +203,9 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 	}
 	for _, item := range s.Others {
 		if item.Task == t.ID && slices.Contains([]string{"development", "review", "troubleshooting"}, item.Role) {
+			if err := w.pictureClear(item); err != nil {
+				p.Blocked = append(p.Blocked, item.ID+" "+err.Error())
+			}
 			p.Sessions = append(p.Sessions, item.ID)
 		}
 	}
@@ -352,6 +355,9 @@ func archivedTask(w *workspace, in archivedArgs) (any, error) {
 		return nil, e
 	}
 	for _, id := range p.Sessions {
+		if e = w.pictureClear(session{ID: id, Task: t.ID}); e != nil {
+			return p, e
+		}
 		if in.Receipts[id] == "" {
 			return p, fmt.Errorf("缺少 %s 的归档回执", id)
 		}

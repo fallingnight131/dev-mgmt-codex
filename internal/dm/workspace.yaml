@@ -43,6 +43,11 @@ acceptance:
   environment: instance
   max_concurrency: 1
   freeze_version: true
+figures:
+  capture_inline: true
+  archive_drafts_after_days: 30
+  archive_unused_after_days: 90
+  keep_last: 5
 artifacts:
   retention:
     keep_user_requested: true

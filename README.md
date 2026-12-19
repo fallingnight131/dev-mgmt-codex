@@ -24,9 +24,9 @@ codex plugin list --marketplace fallingnight-tools --json
 
 升级旧版独立市场安装时先按[迁移步骤](INSTALL.md#从-v010-或-v011-独立市场迁移)核对原登记和备份。安装后在回执 `installedPath` 下运行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。重新加载后检查 `dev-mgmt:workspace`。安装与升级均不会初始化项目。
 
-想让 Codex 在收到「启动」时先提示交给运维，并自动累计完成轮次，请在桌面端「设置 → Hooks」或输入框的钩子审核入口审核本插件的三个钩子。CLI 可用 `/hooks`。未信任时仍可主动使用技能和 CLI。[安装后的检查](INSTALL.md#审核可选的会话钩子)
+想让 Codex 在收到「启动」时先提示交给运维，并自动累计完成轮次、提醒查图和暂存遗漏的图片，请在桌面端「设置 → Hooks」或输入框的钩子审核入口审核本插件的三个钩子。CLI 可用 `/hooks`。未信任时仍可主动使用技能和 CLI。[安装后的检查](INSTALL.md#审核可选的会话钩子)
 
-[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
+[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
 ## 在 Codex 中使用
 
@@ -52,7 +52,7 @@ codex plugin list --marketplace fallingnight-tools --json
 
 干净的非主分支也可能存在未完成工作。确认没有待办时可以直接切回主分支。有未提交改动时先提供「登记为待接管任务」，也可暂缓。登记后需按授权用 `task adopt` 继续交接，确认任务工作树和原仓库实际分支。没有 main 时先由用户选择远端已有分支。
 
-**会话交接有单独的核验清单。** 用户可以选择将当前聊天改名为「主工作会话」、复用或创建运维管理会话，以及核实后归档全部、仅归档选中项或保留旧会话。Agent 在 Codex 中实际操作并回读，CLI 在 `init sessions` 中记录结果。历史会话先提取记忆、交接未完成任务，再按范围归档。`status` 的 `completion` 会反映未完成的目录、分支及会话交接。工具或权限不足时保留待处理项。[已有项目可单独补做会话交接](plugins/dev-mgmt/skills/workspace/references/setup.md#历史与会话)。
+**会话交接有单独的核验清单。** 用户可以选择将当前聊天改名为「主工作会话」、复用或创建运维管理会话，以及核实后归档全部、仅归档选中项或保留旧会话。Agent 在 Codex 中实际操作并回读，CLI 在 `init sessions` 中记录结果。历史会话先提取记忆、核实原图、交接未完成任务，再按范围归档。`status` 的 `completion` 会反映未完成的目录、分支及会话交接。工具或权限不足时保留待处理项。[已有项目可单独补做会话交接](plugins/dev-mgmt/skills/workspace/references/setup.md#历史与会话)。
 
 升级不会要求旧项目立即重新初始化。使用 CLI 的脚本请迁移至[先计划、再确认](plugins/dev-mgmt/skills/workspace/references/setup.md#逐项选择冲突处理方式)流程。只传 `confirm: true` 无法执行新版初始化。
 
@@ -101,6 +101,17 @@ codex plugin list --marketplace fallingnight-tools --json
 
 安装不会改变现有项目。已有个人集成分支、`source: preview` 和旧清单继续使用原协议。启用多实例前由运维适配并核实脚本、真实资源键和上游路由。程序无法识别未声明的副作用。详见[配置、示例和旧版接入](plugins/dev-mgmt/skills/workspace/references/operations.md)与[验收队列](plugins/dev-mgmt/skills/workspace/references/acceptance.md)。
 
+### 项目图册
+
+在已接管项目中可以直接说「找一下上月画的蓝色选型图」「对比前两版」「从第二版源码加一个审批节点」或「补录产品选型会话的历史图片」。Agent 通过版本、别名、特征、任务、分支、日期或最近展示记录找原件。多张相似图由用户看缩略图选择。找不到原件时说明现有线索，重新绘制的图另作标记。
+
+- **先保存再展示。** Agent 把可取得的原图、源码与同次预览保存在工作区。首次收录后，直接打开 `artifacts/figures/index.html` 可离线筛选、看原图、切换历史版、下载源码和并排对比。`artifacts/figures/README.md` 提供文字导航。验收和交付图片保留在原成果中，稳定的文档附图可以原位登记。
+- **当前版由确认决定。** 新图先记草稿，显式采用后上一个当前版自动归档。需求、文件或记忆依据变化时先标为待核实。历史图只有源码时记录源码，后续渲染的结果不冒充原图。调研和开发会话可以共用同一张图，轮换按 ID 和版号接续。原图尚待核实时保留旧会话。
+- **保留和清理分开处理。** 用户明确要求的图及确认采用的版本长期保留。维护时默认归档 30 天未使用的探索草稿、90 天未使用的普通草稿，归档保留原路径。最近 5 版及关联证据等受到清理保护。删除需用户发起并确认实际候选清单。
+- **收件范围可控。** 启用钩子后，客户端若提供最后一条答复，插件可暂存其中的 Mermaid、SVG 围栏和可读取的工作区 Markdown 图片。敏感项目可将 `.dev-mgmt/workspace.yaml` 的 `figures.capture_inline` 设为 `false`。不会自动遍历历史会话或访问外链。图册含项目资料、来源会话、轮次及相对路径，留在本地，勿将整份图册直接发布。
+
+详见[图册使用、补录与恢复](plugins/dev-mgmt/skills/workspace/references/figures.md)。运行 `figure gallery` 可重新核对并生成图册。缺少本地渲染器时仍可保存已经生成的原图或源码，插件无需常驻图片服务。
+
 ### 会话轮换
 
 主工作和运维默认在 100 轮开始评估、200 轮强烈建议。开发和调研为 150 和 300 轮。独立审查和故障排查默认手动，临时子 Agent 不轮换。可在 `.dev-mgmt/workspace.yaml` 的 `session_rotation` 调整策略。旧项目缺少这些字段时沿用默认值，无需重新初始化。
@@ -126,7 +137,8 @@ codex plugin list --marketplace fallingnight-tools --json
 │   ├── integration/实例ID/仓库ID/   固定版本与组合按需检出
 │   ├── preview/仓库ID/              兼容原个人集成预览
 │   └── experiments/实验ID/仓库ID/
-├── artifacts/              验收、构建、交付和报告
+├── artifacts/              验收、构建、交付、图册和报告
+│   └── figures/            离线图册与分版原件，按需创建
 └── .dev-mgmt/
     ├── workspace.yaml      项目规则和默认值
     ├── conventions.yaml    规范来源、文件摘要与用户裁决
@@ -139,7 +151,7 @@ codex plugin list --marketplace fallingnight-tools --json
     ├── operations/         运行方案、项目脚本和原预览清单
     ├── acceptance/         批次清单和分项结果
     ├── issues/             问题记录及工单草稿
-    ├── artifacts/          成果索引和基准样本
+    ├── artifacts/          成果、图册索引和基准样本
     ├── cache/              临时文件、下载和依赖缓存
     ├── local/              本机身份、连接、凭据、日志和持久数据
     └── state/              实例、服务、占用、会话轮换和恢复记录
@@ -205,7 +217,7 @@ go run ./cmd/release
 
 测试通过后再检查覆盖率。在同一份源码、同一平台上使用刚生成的 `coverage.out`。`go run ./cmd/coverage` 根据 Go 覆盖率文件中的语句数加权统计，直接用整数判断，打印时保留三位小数。`internal/dm` 整体至少 85%，每一类高风险操作至少 95%。任一项不足、缺少函数记录或选取范围与源码不匹配都会返回非零退出码。可用 `go tool cover -html=coverage.out -o coverage.html` 查看未执行的代码。
 
-[检查范围](https://github.com/fallingnight131/dev-mgmt-codex/blob/main/cmd/coverage/main.go)涵盖初始化模式、规范索引、冲突选择、迁移与主分支切换、未提交改动恢复、Git 交付、任务与工作树创建、会话交接和归档、会话轮换与运维分派、工作树回收、凭据、部署回退、按需预览、并行实例、资源占用与恢复、快照、验收、共享记忆、成果清理、成果归档和基准样本、冲突裁决、调研与本地问题记录、平台写入、Git 身份及命令执行、路径与文件锁。使用完整文件或完整函数，按当前平台参与编译的实现计数。每类独立判断，合计值仅供参考。新增会改写代码、凭据或外部状态的入口时，同时维护检查范围和失败用例。
+[检查范围](https://github.com/fallingnight131/dev-mgmt-codex/blob/main/cmd/coverage/main.go)涵盖初始化模式、规范索引、冲突选择、迁移与主分支切换、未提交改动恢复、Git 交付、任务与工作树创建、会话交接和归档、会话轮换与运维分派、工作树回收、凭据、部署回退、按需预览、并行实例、资源占用与恢复、快照、验收、共享记忆、图册版本与清理保护、成果清理、成果归档和基准样本、冲突裁决、调研与本地问题记录、平台写入、Git 身份及命令执行、路径与文件锁。使用完整文件或完整函数，按当前平台参与编译的实现计数。每类独立判断，合计值仅供参考。新增会改写代码、凭据或外部状态的入口时，同时维护检查范围和失败用例。
 
 异常中断测试在独立进程持有工作区锁时退出，再由新调用核对磁盘、Git 和模拟服务的实际状态。监听器测试在收到首次预览回执后强制终止测试创建的子进程，验证重启后能保留暂存区和本地编辑。其余故障测试在临时目录拒绝指定写入或 Git 命令，检查用户编辑、部分暂存、旧版数据和外部占用是否保留。需要定位问题时，可单独运行以下用例。覆盖率检查始终使用全量测试生成的报告。
 

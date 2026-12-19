@@ -653,6 +653,7 @@ func status(w *workspace, _ empty) (any, error) {
 		return nil, err
 	}
 	result["layout_review"] = layout
+	w.figureStatus(result)
 	result["completion"] = completion(j, result["desktop"].(Object), layout)
 	return result, nil
 }

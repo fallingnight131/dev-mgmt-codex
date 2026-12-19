@@ -8,10 +8,11 @@ import (
 	"strings"
 )
 
-// Never read transcript_path, store prompts or assistant messages, or
-// interpolate project/user content into hook instructions. A skipped
-// event leaves the counters as estimates. Hooks cannot authorize actions.
+// Never follow transcript_path or persist entire replies or prompts. Only
+// the dedicated inbox may extract diagram blocks and relative image paths.
+// Skipped events leave estimates. Hooks cannot authorize actions.
 type lifecycleEvent struct {
+	Reply        string `json:"last_assistant_message"`
 	Session      string `json:"session_id"`
 	Turn         string `json:"turn_id"`
 	Event        string `json:"hook_event_name"`
@@ -94,7 +95,11 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 			}
 		}
 	}
-	if w.readConfig() != nil || !w.Config.Rotation.Enabled {
+	if w.readConfig() != nil {
+		return hint
+	}
+	hint = strings.TrimSpace(hint + w.pictureHint(a))
+	if !w.Config.Rotation.Enabled {
 		return hint
 	}
 	all, e := w.usage()

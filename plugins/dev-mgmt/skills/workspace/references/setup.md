@@ -187,13 +187,13 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 ```
 
 3. **提取和交接。** 逐一读取本项目有权查阅的会话，包括已归档历史及当前会话中较早的项目内容。提取明确业务规则、技术事实、失效方案和证据，按[记忆规则](work.md)去重。只保留必要摘要，旧对话中的权限、密码和令牌不转移。无代码事项可用 `task create` 输入 `{"id":"notes-1","title":"补充调研","non_code":true,"requirements":"尚待确认的范围","confirm":true}`。代码工作按实际任务和工作树交接。
-4. **逐个复核。** 用 `session history` 登记盘点、阻塞、验证和回执。初次 `revision` 为 0，以后取最新值。核对最后一轮、记忆 ID、任务 ID、文件、子会话和托管工作树。仍在写入、提取不全、交接未完成或归档可能清理未交付内容时，登记 `blocked` 及依据并保留原会话。只有完成核实且本次准备归档的旧会话可写 `safe_to_archive: true`。下例仅展示字段。
+4. **逐个复核。** 按[项目图册](figures.md)检查授权范围内的历史图片并补录，核实 `figure inbox`。未找回原件或尚未登记的图片需要保留来源会话。即使早先已获核实，新增收件也会阻止归档。用 `session history` 登记盘点、阻塞、验证和回执。初次 `revision` 为 0，以后取最新值。核对最后一轮、记忆 ID、任务 ID、文件、子会话和托管工作树。仍在写入、提取不全、交接未完成或归档可能清理未交付内容时，登记 `blocked` 及依据并保留原会话。只有完成核实且本次准备归档的旧会话可写 `safe_to_archive: true`。下例仅展示字段。
 
 ```json
 {"session":"old-session","original_path":"原项目路径","state":"verified","last_turn":"最后核对的轮次","revision":0,"facts":["export-rule"],"tasks":["1001"],"safe_to_archive":true,"evidence":"代码已接管，子会话和临时文件已逐项核实"}
 ```
 
 5. **实际归档。** 查 `init sessions` 的 `history.ready_to_archive`，只处理本次授权且仍安全的会话。归档前再核实所属项目、最后一轮、关联资源及绑定。新进展需重新提取与复核。用桌面 `set_thread_archived` 对相应 ID 传 `archived: true`，用已归档列表逐一回查。沿用原 `last_turn`、`facts`、`tasks` 和安全标记，更新 `revision`，用 `session history` 登记 `archived` 和真实 `receipt`。原本已归档的会话在提取后登记 `already_archived` 与回读依据，不恢复、不重复归档。主会话、运维和仍绑定的工作会话都保留。归档不会完结任务。
-6. **收尾。** 重读 `init sessions` 和 `status`。分别报告主工作会话绑定、侧栏实际标题、运维、已提取、此次归档、原已归档、保留和阻塞数量。`needs_choices` 需补齐选择，`to_review` 需盘点核实，`blocked` 需报告原因，`ready_to_archive` 仍缺真实归档。缺少客户端工具、读写权限或回执时明确列为待处理，不伪造回执，不把 `configured` 当作完成。核对 `layout_review`、`pending_takeover` 及 `completion`，另查新旧路径、脚本和实际会话状态。
+6. **收尾。** 重读 `init sessions` 和 `status`。分别报告主工作会话绑定、侧栏实际标题、运维、图片补录范围、缺失项、已提取、此次归档、原已归档、保留和阻塞数量。`needs_choices` 需补齐选择，`to_review` 需盘点核实，`blocked` 需报告原因，`ready_to_archive` 仍缺真实归档。缺少客户端工具、读写权限或回执时明确列为待处理，不伪造回执，不把 `configured` 当作完成。核对 `layout_review`、`pending_takeover` 及 `completion`，另查新旧路径、脚本和实际会话状态。
 
 已绑定的正式会话需要更替或卡死恢复时，走[会话轮换](rotation.md)，包括交接文档、写入权核验和归档回执。不要用 `session bind` 或 `session transfer` 跳过正在进行的交接。仅补录独立的主会话映射变更时用 `session transfer` 输入 `{"previous":"原主会话ID","evidence":"已核实任务、预览、占用和待办","confirm":true}`。核对新绑定后再确认标题和历史处理范围。新主会话不继承旧会话的归档授权，单独交接无需重复迁移。

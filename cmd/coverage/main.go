@@ -40,6 +40,7 @@ var risks = []group{
 	{"预览组合、切换与快照", "snapshot preview"},
 	{"验收占用、结果登记和释放", "acceptance"},
 	{"共享记忆与历史修订", "memory memory_recovery"},
+	{"项目图册、版本与清理保护", "figure_*"},
 	{"预览和验收成果清理", "prune retention"},
 	{"成果保存、对比、交付和基准样本", "artifacts compare"},
 	{"需求冲突裁决与交付检查", "conflicts"},

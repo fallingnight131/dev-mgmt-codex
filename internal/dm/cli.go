@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 type Object = map[string]any
 type empty struct{}
@@ -53,6 +53,17 @@ var actions = map[string]handler{
 	"acceptance request":  command(requestAcceptance),
 	"acceptance result":   command(resultAcceptance),
 	"acceptance start":    command(beginAcceptance),
+	"figure save":         command(saveFigure),
+	"figure find":         command(findFigures),
+	"figure show":         command(showFigure),
+	"figure review":       command(reviewFigure),
+	"figure maintain":     command(maintainFigures),
+	"figure gallery":      command(gallery),
+	"figure compare":      command(compareFigures),
+	"figure cleanup":      command(cleanupFigures),
+	"figure collect":      command(collectFigures),
+	"figure inbox":        command(figureInbox),
+	"figure dismiss":      command(dismissFigure),
 	"artifact baseline":   command(setBaseline),
 	"artifact cleanup":    command(cleanupArtifacts),
 	"artifact compare":    command(compareAssets),
@@ -225,6 +236,9 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		data = []byte("{}")
 	}
 	name := strings.Join(words, " ")
+	if name == "figure collect" && !fromStdin {
+		return nil, errors.New("历史片段只接受 --input -")
+	}
 	if name == "secret put" && !fromStdin {
 		return nil, errors.New("请从本机输入秘密，只接受 --input -")
 	}
@@ -296,7 +310,11 @@ func execute(args []string, stdin io.Reader) (any, error) {
 			return nil, err
 		}
 	}
-	return f(w, data)
+	result, err := f(w, data)
+	if err == nil && slices.Contains([]string{"git commit", "git sync", "memory put", "research write", "task close", "task progress"}, name) {
+		w.refreshFigures()
+	}
+	return result, err
 }
 
 func approval(b bool) error {

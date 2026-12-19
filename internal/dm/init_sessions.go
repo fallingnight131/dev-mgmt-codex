@@ -23,7 +23,7 @@ func desktopQuestions() []initQuestion {
 	return []initQuestion{
 		{ID: "title", Subject: "将当前主工作会话的侧栏标题同步为「主工作会话」？", Options: []string{"rename", "keep"}},
 		{ID: "operations", Subject: "复用已有运维管理会话，缺少时创建并绑定？", Options: []string{"bind", "skip"}},
-		{ID: "history", Subject: "已列出的旧会话完成记忆提取和任务交接后，如何归档？", Options: []string{"archive_verified", "selected", "keep"}},
+		{ID: "history", Subject: "已列出的旧会话完成记忆提取、原图核实和任务交接后，如何归档？", Options: []string{"archive_verified", "selected", "keep"}},
 	}
 }
 
@@ -114,6 +114,14 @@ func initSessions(w *workspace, a desktopInput) (any, error) {
 	var history map[string]historical
 	if err = optional(w.read("local/history.yaml", &history)); err != nil {
 		return nil, err
+	}
+	// A late image import, lost file or failed verification invalidates an
+	// earlier clearance. Do not move these sessions to ready_to_archive.
+	for id, h := range history {
+		if h.State == "verified" && h.Clear && old.Plan.includes(id) && w.pictureClear(session{ID: id}) != nil {
+			h.Clear = false
+			history[id] = h
+		}
 	}
 	return desktopChecklist(old, s, history), nil
 }

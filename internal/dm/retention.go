@@ -67,6 +67,16 @@ func (w *workspace) artifactReferences(index assets) (map[string]string, error) 
 			}
 		}
 	}
+	for _, f := range index.Figures {
+		if f == nil {
+			continue
+		}
+		for _, v := range f.Versions {
+			if v != nil && v.Asset != "" && (!strings.HasPrefix(f.ID, "fig-art-") && v.Asset != f.fileID(v.Number) || v.Keep || v.Requested || len(v.References) > 0 || v.State == "current" || v.State == "pending") {
+				refs[v.Asset] = "图册保留或引用"
+			}
+		}
+	}
 	return refs, nil
 }
 
@@ -159,6 +169,10 @@ func cleanupArtifacts(w *workspace, in cleanupArgs) (any, error) {
 	if plan.ID != in.Plan {
 		return plan, errors.New("清理计划已变化，请重新核对")
 	}
+	return w.executeCleanup(index, plan)
+}
+
+func (w *workspace) executeCleanup(index assets, plan cleanupPlan) (cleanupPlan, error) {
 	for _, x := range plan.Candidates {
 		src, dst, moved, e := w.cleanupLocation(x)
 		if e != nil {

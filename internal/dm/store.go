@@ -72,6 +72,7 @@ type config struct {
 		Default string `yaml:"default_profile"`
 	}
 	Secrets  struct{ Enabled bool }
+	Figures  figurePolicy   `yaml:"figures"`
 	Rotation rotationConfig `yaml:"session_rotation"`
 }
 
@@ -320,6 +321,9 @@ func (w *workspace) readConfig() error {
 	}
 	if (c.Git.Sync != "rebase" && c.Git.Sync != "merge") || !strings.Contains(c.Git.Template, "{alias}") || c.Artifacts.Retention.Count < 0 {
 		return errors.New("同步策略、个人主干模板或成果保留数量无效")
+	}
+	if c.Figures.DraftDays < 0 || c.Figures.DraftDays > 36500 || c.Figures.IdleDays < 0 || c.Figures.IdleDays > 36500 || c.Figures.Recent < 0 {
+		return errors.New("图册归档天数需为 0 至 36500，保留数量不能为负")
 	}
 	if err := c.Rotation.validate(); err != nil {
 		return err

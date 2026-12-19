@@ -62,7 +62,7 @@ func acceptRotation(w *workspace, a acceptArgs) (any, error) {
 		return nil, e
 	}
 	if scene.Digest != r.Snapshot || !slices.Equal(r.Owned, scene.Owned) || !slices.Equal(r.Experiments, scene.Experiments) {
-		return nil, errors.New("STALE_HANDOVER 任务、代码、记忆或运行状态已变化，保留两端，请更新交接记录")
+		return nil, errors.New("STALE_HANDOVER 任务、代码、记忆、图册或运行状态已变化，保留两端，请更新交接记录")
 	}
 	if e = w.verifyAttachments(scene.Trees, a.Trees); e != nil {
 		return nil, e
@@ -246,6 +246,9 @@ func archiveRotation(w *workspace, a archiveArgs) (any, error) {
 		}
 		if e = w.verifyNote(r); e != nil {
 			return nil, e
+		}
+		if err := w.pictureClear(r.Source); err != nil {
+			return nil, err
 		}
 		if a.Action == "plan" {
 			if !allPresent(a.Evidence) || a.Archived || a.Receipt != "" {

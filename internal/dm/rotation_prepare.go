@@ -54,7 +54,7 @@ func (w *workspace) writeHandover(r *rotation, n handoverNote, scene rotationSce
 	for _, section := range [][2]string{
 		{"当前进度", n.Progress}, {"已确认的决定", n.Decisions}, {"未决事项", n.Open}, {"下一步", n.Next},
 		{"记忆维护", n.Review}, {"需补充核实", n.Gaps}, {"工作树", strings.Join(scene.Trees, "\n")},
-		{"记忆索引与修订", strings.Join(scene.Facts, "\n")}, {"相关资料", strings.Join(n.References, "\n")},
+		{"项目图册与原图版本", strings.Join(scene.Figures, "\n")}, {"记忆索引与修订", strings.Join(scene.Facts, "\n")}, {"相关资料", strings.Join(n.References, "\n")},
 	} {
 		if section[1] != "" {
 			fmt.Fprintf(&text, "\n## %s\n\n%s\n", section[0], section[1])
@@ -166,6 +166,9 @@ func prepareRotation(w *workspace, a prepareArgs) (any, error) {
 	scene, e := w.rotationScene(x)
 	if e != nil {
 		return nil, e
+	}
+	if scene.PictureGaps && a.Archive {
+		return nil, errors.New("图片尚未核实，先检查 figure inbox 和原件，或保留旧会话交接")
 	}
 	r.Title, r.Last, r.Snapshot, r.Memory = a.Title, a.Last, scene.Digest, scene.Memory
 	r.Prepared = a.Evidence

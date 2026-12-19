@@ -13,6 +13,8 @@ type rotationScene struct {
 	Digest      string
 	Memory      int
 	Facts       []string
+	Figures     []string
+	PictureGaps bool
 	Owned       []string
 	Trees       []string
 	Experiments []experiment
@@ -270,6 +272,15 @@ func (w *workspace) rotationScene(x session) (rotationScene, error) {
 		}
 		scene.Facts = append(scene.Facts, fmt.Sprintf("- %s @%d (%s, %s) · %s/%s", id, m.Revision, m.State, m.Fact.Scope, meta, m.path()))
 		evidence["memory/"+id] = m
+	}
+	pictures, e := w.pictureHandover(x)
+	if e != nil {
+		return scene, e
+	}
+	if len(pictures.lines) > 0 {
+		scene.Figures = pictures.lines
+		scene.PictureGaps = pictures.gaps
+		evidence["figures"] = pictures.digest
 	}
 	evidence["session"] = x
 	scene.Digest = fingerprint(evidence)

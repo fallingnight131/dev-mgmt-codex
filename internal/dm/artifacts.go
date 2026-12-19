@@ -36,7 +36,8 @@ type artifact struct {
 	Removed  string       `json:"removed,omitempty"`
 }
 type assets struct {
-	Items []artifact `json:"items"`
+	Figures map[string]*figure `json:"figures,omitempty" yaml:"figures,omitempty"`
+	Items   []artifact         `json:"items"`
 }
 
 func (w *workspace) assets() (assets, error) {
@@ -307,7 +308,15 @@ func (w *workspace) publishAsset(index assets, x artifact, sources []string) (er
 			err = errors.Join(err, os.Remove(filepath.Join(dir, filepath.Base(f.Path))))
 		}
 		err = errors.Join(err, os.Remove(dir))
+		if x.Kind == "figures" && !exists(dir) {
+			w.finishFigureCopy(x)
+		}
 	}()
+	if x.Kind == "figures" {
+		if e = w.startFigureCopy(x); e != nil {
+			return e
+		}
+	}
 	for i, f := range x.Files {
 		dst, e := w.path(f.Path)
 		if e != nil {
@@ -322,7 +331,14 @@ func (w *workspace) publishAsset(index assets, x artifact, sources []string) (er
 		return e
 	}
 	index.Items = append(index.Items, x)
-	return w.save(artifactFile, index)
+	linked := w.indexPictures(&index, x)
+	if e = w.save(artifactFile, index); e != nil {
+		return e
+	}
+	if linked {
+		_ = w.publishGallery(index)
+	}
+	return nil
 }
 
 type listAssetsArgs struct {
