@@ -3,8 +3,9 @@ package dm
 import "os"
 
 type envArgs struct {
-	Profile string `json:"profile"`
-	Service string `json:"service"`
+	Instance string `json:"instance_id"`
+	Profile  string `json:"profile"`
+	Service  string `json:"service"`
 }
 
 // workspace env returns only an overlay for an agent's child process. Never
@@ -13,7 +14,7 @@ func workspaceEnv(w *workspace, in envArgs) (any, error) {
 	if err := member(w); err != nil {
 		return nil, err
 	}
-	env, err := w.projectEnv(in.Profile, in.Service)
+	env, err := w.scopedEnv(in.Profile, in.Service, in.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -23,6 +24,9 @@ func workspaceEnv(w *workspace, in envArgs) (any, error) {
 // Keep recreatable caches separate from persistent service data. Directories
 // specific to a package manager are created by that tool on first use.
 func (w *workspace) projectEnv(profile, service string) (map[string]string, error) {
+	return w.scopedEnv(profile, service, "")
+}
+func (w *workspace) scopedEnv(profile, service, instance string) (map[string]string, error) {
 	if profile == "" {
 		profile = w.Config.Operations.Default
 	}
@@ -37,11 +41,20 @@ func (w *workspace) projectEnv(profile, service string) (map[string]string, erro
 		scope += "/" + service
 	}
 	env := map[string]string{"DEV_MGMT_ROOT": w.Root}
+	tmp := "cache/tmp"
+	if instance != "" {
+		if e := valid(instance); e != nil {
+			return nil, e
+		}
+		scope = "instances/" + instance + "/" + scope
+		tmp += "/" + scope
+		env["DEV_MGMT_INSTANCE_ID"] = instance
+	}
 	for _, dir := range []struct {
 		key, path string
 		create    bool
 	}{
-		{"DEV_MGMT_TMP_DIR", "cache/tmp", true},
+		{"DEV_MGMT_TMP_DIR", tmp, true},
 		{"DEV_MGMT_DOWNLOAD_DIR", "cache/downloads", true},
 		{"DEV_MGMT_CACHE_DIR", "cache/packages", true},
 		{"DEV_MGMT_DATA_DIR", "local/data/" + scope, true},

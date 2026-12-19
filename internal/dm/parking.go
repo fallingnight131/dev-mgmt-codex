@@ -84,6 +84,9 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 	if tr.Parked != "" {
 		return t, nil
 	}
+	if e = w.checkInstanceTask(t.ID, in.Repo); e != nil {
+		return nil, e
+	}
 	// A crash may leave the directory removed but the task record unwritten.
 	// Only reconcile a removal for this exact revision, path and branch tip.
 	journal := "tasks/" + t.ID + "/parking/" + in.Repo + ".yaml"

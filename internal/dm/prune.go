@@ -121,6 +121,18 @@ func (w *workspace) pins() (map[string]string, error) {
 	if rt.Version != "" {
 		pins[rt.Version] = "运行服务"
 	}
+	live, e := w.instances()
+	if e != nil {
+		return nil, e
+	}
+	for id, inst := range live {
+		if inst.Version != "" {
+			pins[inst.Version] = "运行实例 " + id
+		}
+		if inst.Previous != "" {
+			pins[inst.Previous] = "实例回退 " + id
+		}
+	}
 	folder, e := w.db("state", "operations", "deployments")
 	if e != nil {
 		return nil, e
@@ -139,7 +151,15 @@ func (w *workspace) pins() (map[string]string, error) {
 		}
 		at, _ := time.Parse(time.RFC3339Nano, d.Expires)
 		if slices.Contains([]string{"building", "switching", "checking", "failed"}, d.State) || d.State == "planned" && time.Now().Before(at) {
-			pins[d.Scope.Version] = "部署或恢复中"
+			for _, child := range d.Scope.Units {
+				pins[child.Version] = "实例待部署"
+				if child.Current != "" {
+					pins[child.Current] = "实例部署前版本"
+				}
+			}
+			if d.Scope.Version != "" {
+				pins[d.Scope.Version] = "部署或恢复中"
+			}
 			if d.Scope.Current != "" {
 				pins[d.Scope.Current] = "部署前版本"
 			}

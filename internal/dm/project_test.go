@@ -14,6 +14,7 @@ const sampleAssignment = "password="
 func TestProjectPreview(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "plugin")
+	useLegacySelection(s)
 	s.create("10", "plugin")
 	tree := s.tree("10", "plugin")
 	for _, name := range []string{"go.mod", "go.sum", "main.go", "README.md", "INSTALL.md", "internal/dm", "cmd", ".agents/plugins", "plugins/dev-mgmt/skills", "plugins/dev-mgmt/plugin.json"} {

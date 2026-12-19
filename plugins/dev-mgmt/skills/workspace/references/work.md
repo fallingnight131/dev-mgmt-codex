@@ -15,7 +15,7 @@
 | 会话 | 使用范围 |
 | --- | --- |
 | 主工作 primary | 接管项目、协调范围和依赖、汇总进度、提出选择、登记裁决与回收。工作目录为项目根。 |
-| 运维 operations | 维护启动方案、服务和预览。仅在 `worktrees/preview/<仓库ID>` 运行汇集结果，不在此修改业务代码。 |
+| 运维 operations | 维护方案、服务、资源与运行记录。按需直接运行指定工作树或在 `worktrees/integration/<实例>/<仓库>` 运行固定结果。不得修改开发代码。 |
 | 开发 development | 同一任务可跨多个仓库。每个仓库一个任务工作树，一棵工作树仅一个负责会话。 |
 | 调研 research | 直接与用户持续讨论，维护同一份调研文档。代码实验使用隔离工作树。 |
 | 独立审查 review、排查 troubleshooting | 仅在用户明确要求单独跟进时创建。默认只读，正式修复交给开发会话。 |
@@ -59,7 +59,7 @@
 {"id":"1002","title":"标书导出","owner":"dev-1002","requirements":"按样例生成评分表，分页不截断","repositories":{"web":{"branch":"feat/bid-export","base":"origin/develop","target":"develop","base_choice":"recommended"},"api":{"branch":"feat/bid-export","base":"main","target":"main","base_choice":"recommended"}},"plan":"本轮 task plan 返回值","confirm":true}
 ```
 
-3. 通过 `task show` 输入 `{"id":"1002"}` 读取每个仓库的实际路径和分支。创建中断时核实已完成的仓库与工作树，再用 `task repair` 输入 ID 和确认。恢复接管任务或交接负责人时，先确认原写入者退出、Git 空闲，然后用 `task handoff`。启用待继续任务的预览须同时检查[清单](operations.md)。
+3. 通过 `task show` 输入 `{"id":"1002"}` 读取每个仓库的实际路径和分支。创建中断时核实已完成的仓库与工作树，再用 `task repair` 输入 ID 和确认。恢复接管任务或交接负责人时，先确认原写入者退出、Git 空闲，然后用 `task handoff`。待继续任务就绪后成为备选。按用户要求[选择来源](operations.md)，不自动加入运行实例。
 
    任务创建先保存 `requirements.md`，再登记创建进度。若只有需求文件，核对后使用相同输入重试。存在 `creating` 记录时用 `task repair`。重试发现需求内容、分支或工作树归属不符时先保留现场。
 4. 在获授权的目标会话用桌面 `attach_worktree` 或支持 Git 检出的 `create_attachment` 挂接已有绝对路径。用附件列表和 Git 核对实际路径、分支及非托管状态。由开发会话逐仓库运行 `task attached`。缺少接口时清楚报告路径和未挂接状态，继续从已确认的任务工作树操作，不伪造回执。启动任何构建、编辑或 Git 操作时显式指定本次目录，不能从聊天标题推断。
@@ -99,7 +99,7 @@
 
 ## 暂停与恢复
 
-暂停通常保留全部资源。若用户只要求释放某个暂停任务的目录，先核对该任务已移出预览且无占用，再用 `task park` 输入 id、repo、最新 revision 查看计划。取得授权并确认解除挂接后，按计划补齐 head、idle、detached 和 confirm。程序保留分支并核实目录清洁。重新启用时用 `task resume` 输入 id、repo、当前 revision 和 confirm 校验并恢复原检出。核对写入权，重新挂接后将状态改为 developing。
+暂停通常保留全部资源。若用户只要求释放某个暂停任务的目录，先核对该任务没有运行实例、未到期计划、未恢复部署、验收或旧预览占用，再用 `task park` 输入 id、repo、最新 revision 查看计划。取得授权并确认解除挂接后，按计划补齐 head、idle、detached 和 confirm。程序保留分支并核实目录清洁。重新启用时用 `task resume` 输入 id、repo、当前 revision 和 confirm 校验并恢复原检出。核对写入权，重新挂接后将状态改为 developing。
 
 释放目录后若命令中断，重新读取 `task park` 计划。出现 `removed: true` 时，对照原任务修订、分支、提交及解除挂接回执，在原授权范围内补记状态。不能只根据目录消失来判断任务已经结束。
 
@@ -123,7 +123,7 @@
 
 ## 冲突与问题
 
-先查 `conflict list`。同一文件改动只提示关注。技术合并冲突、组合行为异常和互斥要求分别处理。由相应开发会话在开发树修复并重新汇集，禁止只在个人主干修补。`conflict report` 的 `type` 可用 technical、logic 或 requirement，按作用范围和需求修订去重。
+先查 `conflict list`。同一文件改动只提示关注。技术合并冲突、组合行为异常和互斥要求分别处理。由相应开发会话在开发树修复后按原范围重新计划，禁止只在临时集成树或旧个人主干修补。`conflict report` 的 `type` 可用 technical、logic 或 requirement，按作用范围和需求修订去重。
 
 ```json
 {"type":"requirement","scope":"未匹配产品时的行为","evidence":"同一条件下执行路径互斥","options":[{"task":"1001","rule":"等待人工确认","source":"需求 A","revision":"1","proposed_at":"2026-03-01T10:00:00+08:00","impact":"暂停生成"},{"task":"1002","rule":"采用替代品","source":"需求 B","revision":"2","proposed_at":"2026-03-02T10:00:00+08:00","impact":"自动继续"}]}

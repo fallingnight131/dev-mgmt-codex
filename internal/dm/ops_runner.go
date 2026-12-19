@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,22 +25,51 @@ type probe struct {
 	Occupied bool   `json:"occupied"`
 	URL      string `json:"url"`
 }
+type serviceEndpoint struct {
+	Instance   string `json:"instance_id,omitempty"`
+	Host       string `json:"host"`
+	Address    string `json:"address"`
+	Port       int    `json:"port"`
+	Connection string `json:"connection,omitempty"`
+}
+
+func (s opsSpec) dependencies(id string) map[string]serviceEndpoint {
+	var refs map[string]serviceEndpoint
+	for _, n := range s.Services[id].Deps {
+		if refs == nil {
+			refs = map[string]serviceEndpoint{}
+		}
+		b := s.Placements[n]
+		dep := serviceEndpoint{Host: b.Host, Address: s.Hosts[b.Host].Address, Port: b.Port, Connection: b.Connection}
+		if b.Source == "workspace" {
+			dep.Instance = s.Run.Target.ID
+		}
+		refs[n] = dep
+	}
+	return refs
+}
+
 type hookInput struct {
-	Output     *buildOutput      `json:"output,omitempty"`
-	Action     string            `json:"action"`
-	Profile    string            `json:"profile"`
-	Host       string            `json:"host"`
-	Address    string            `json:"address"`
-	Service    string            `json:"service"`
-	Revision   string            `json:"revision"`
-	Previous   string            `json:"previous"`
-	Preview    string            `json:"preview"`
-	Heads      map[string]string `json:"heads"`
-	Lease      string            `json:"lease"`
-	Resource   string            `json:"resource"`
-	Connection string            `json:"connection"`
-	Port       int               `json:"port"`
-	Credential any               `json:"credential,omitempty"`
+	Dependencies map[string]serviceEndpoint `json:"dependencies,omitempty"`
+	Instance     string                     `json:"instance_id,omitempty"`
+	Directories  map[string]string          `json:"directories,omitempty"`
+	Ports        map[string]int             `json:"ports,omitempty"`
+	Uses         []resourceUse              `json:"resources,omitempty"`
+	Output       *buildOutput               `json:"output,omitempty"`
+	Action       string                     `json:"action"`
+	Profile      string                     `json:"profile"`
+	Host         string                     `json:"host"`
+	Address      string                     `json:"address"`
+	Service      string                     `json:"service"`
+	Revision     string                     `json:"revision"`
+	Previous     string                     `json:"previous"`
+	Preview      string                     `json:"preview"`
+	Heads        map[string]string          `json:"heads"`
+	Lease        string                     `json:"lease"`
+	Resource     string                     `json:"resource"`
+	Connection   string                     `json:"connection"`
+	Port         int                        `json:"port"`
+	Credential   any                        `json:"credential,omitempty"`
 }
 
 // Do not embed bytes.Buffer: io.Copy would use the promoted ReadFrom and
@@ -68,6 +98,22 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 		input.Host = binding.Host
 		input.Port = binding.Port
 		input.Connection = binding.Connection
+		if r := spec.Run; r != nil {
+			input.Instance = r.Target.ID
+			// Builds happen before the new checkout is installed. Passing the
+			// old directory would allow building one revision under another ID.
+			if input.Action != "build" {
+				for _, dir := range r.Directories {
+					if _, e := w.path(dir); e != nil {
+						return e
+					}
+				}
+				input.Directories = r.Directories
+			}
+			input.Ports = r.Ports
+			input.Uses = binding.Resources
+			input.Dependencies = spec.dependencies(input.Service)
+		}
 		argv = service.Actions[input.Action]
 		if binding.Credential != "" {
 			value, e := w.credential(binding.Credential, nil)
@@ -77,6 +123,9 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 			input.Credential = value
 		}
 	} else {
+		if spec.Run != nil {
+			input.Instance = spec.Run.Target.ID
+		}
 		argv = spec.Hosts[input.Host].Lease[input.Action]
 	}
 	input.Address = spec.Hosts[input.Host].Address
@@ -107,7 +156,7 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = w.Root
-	projectEnv, e := w.projectEnv(input.Profile, input.Service)
+	projectEnv, e := w.scopedEnv(input.Profile, input.Service, input.Instance)
 	if e != nil {
 		return e
 	}
@@ -195,9 +244,43 @@ func containsCredential(input any, b string) bool {
 	return false
 }
 func (w *workspace) probe(spec opsSpec, id string) (probe, error) {
-	var actual probe
-	if e := w.hook(spec, hookInput{Action: "probe", Service: id}, &actual); e != nil {
+	var reply struct {
+		probe
+		Resources    []resourceUse              `json:"resources"`
+		Port         int                        `json:"port"`
+		Dependencies map[string]serviceEndpoint `json:"dependencies"`
+	}
+	if e := w.hook(spec, hookInput{Action: "probe", Service: id}, &reply); e != nil {
 		return probe{}, e
+	}
+	actual := reply.probe
+	if r := spec.Run; r != nil {
+		b := spec.Placements[id]
+		if b.Port != reply.Port || !maps.Equal(spec.dependencies(id), reply.Dependencies) {
+			return probe{}, fmt.Errorf("%s 实际端口或上游入口不匹配，禁止串用实例", id)
+		}
+		if !slices.Equal(b.Resources, reply.Resources) {
+			return probe{}, fmt.Errorf("%s 实际资源与声明不符，请核对连接、队列和入口", id)
+		}
+		if b.Source == "workspace" && actual.State != "absent" && actual.Owner != r.Target.ID {
+			return probe{}, errors.New("服务归属不符，禁止覆盖")
+		}
+		if actual.State != "absent" && actual.Resource != "" {
+			live, e := w.instances()
+			if e != nil {
+				return probe{}, e
+			}
+			for other, prior := range live {
+				if other == r.Target.ID || prior.Version == "" {
+					continue
+				}
+				for _, item := range prior.Services {
+					if strings.EqualFold(item.Resource, actual.Resource) && (item.Managed || b.Source == "workspace") {
+						return probe{}, fmt.Errorf("服务实际资源仍由实例 %s 管理或使用，禁止交叉接管", other)
+					}
+				}
+			}
+		}
 	}
 	if !slices.Contains([]string{"healthy", "absent", "unhealthy"}, actual.State) || actual.URL != "" && !publicLink(actual.URL) || actual.State == "healthy" && (actual.Revision == "" || actual.Resource == "") || safeObject(actual) != nil {
 		return probe{}, errors.New("检查结果缺少健康状态、资源标识或实际版本，或入口含敏感信息")

@@ -26,13 +26,16 @@ type environment struct {
 	Lease   commands `json:"lease"`
 }
 type placement struct {
-	Host       string `json:"host"`
-	Source     string `json:"source"`
-	Port       int    `json:"port"`
-	Connection string `json:"connection"`
-	Credential string `json:"credential"`
+	Host       string        `json:"host"`
+	Source     string        `json:"source"`
+	Port       int           `json:"port"`
+	Connection string        `json:"connection"`
+	Credential string        `json:"credential"`
+	PortEnd    int           `json:"port_end,omitempty" yaml:"port_end,omitempty"`
+	Resources  []resourceUse `json:"resources,omitempty" yaml:"resources"`
 }
 type opsSpec struct {
+	Run         *instanceRun           `json:"-"`
 	Profile     string                 `json:"profile"`
 	Hash        string                 `json:"hash"`
 	Order       []string               `json:"order"`
@@ -137,8 +140,11 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 		if env.Kind != "local" && env.Address == "" {
 			return errors.New("需要登记实际目标地址")
 		}
-		if binding.Port < 0 || binding.Port > 65535 || !slices.Contains([]string{"preview", "existing"}, binding.Source) {
+		if binding.Port < 0 || binding.Port > 65535 || !slices.Contains([]string{"preview", "existing", "workspace"}, binding.Source) {
 			return errors.New("服务来源或端口不合法")
+		}
+		if e := validatePlacement(binding, env); e != nil {
+			return fmt.Errorf("%s: %w", id, e)
 		}
 		if s.Update == "" && binding.Source == "existing" {
 			s.Update = "reuse"

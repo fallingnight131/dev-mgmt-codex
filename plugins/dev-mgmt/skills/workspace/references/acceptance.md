@@ -1,26 +1,38 @@
 # 验收与成果
 
-## 组批
+## 何时排队
 
-开发会话先根据影响范围、风险和验证成本判断是否需要验收，写入 `task progress` 的 acceptance 与 tests。文案微调可用已有测试、界面检查覆盖。新功能、跨仓库或复杂修复按业务目标验证。用户明确要求时按其范围排队。额外费用、不可逆变更和授权外的数据操作要先说明影响并取得授权。
+开发会话按变更影响、风险、成本和项目规范判断所需验证，在 `task progress` 记录 acceptance 与 tests。单测、构建、组件检查和有隔离条件的本地预览可并行。用户保留端到端测试或业务验收时，只做获准的检查，剩余部分交给用户。涉及外部副作用、费用、迁移或数据修改时先取得对应授权。
 
-1. `acceptance request` 排队。需求版本写在 requirements。未指定 version 时按组批前最新就绪任务版本核对，指定时仅接受相应的完整预览 ID。可指定 `exclusive: true` 单独组批，`requires_output: true` 要求有可读取的产出。不同运行方案分别传 profile。用例需要基准时列出 baselines。
+正式验收使用固定输入。每个工作区同一时间只开一个正式批次。同一固定组合里可以有多个任务，逐项保留证据和结论。保护当前实例、共享目标和冲突资源，其他已核实独立的实例可继续更新。日常查看或人工联调用 [ops hold](operations.md#冲突与排队) 登记，用完后核实再释放。
+
+| 实际限制 | 可以并行的部分 | 排队从何时开始 |
+| --- | --- | --- |
+| 有多套授权入口、测试账号和隔离浏览器 | 各自运行、联调和准备证据，核实实际回调和账号 | 进入正式验收批次时 |
+| 登录回调、账号或浏览器状态只能一套使用 | 各实例独立构建，允许时先启动后端 | 取得独占入口、使用账号或浏览器之前。为对应 `sso`、`account` 或浏览器资源声明 `stage: acceptance` |
+| 进程启动即抢占入口、触发迁移或争用队列 | 开发、构建、单测和用例准备 | 启动前。资源使用默认运行期独占，先排队等待，再由运维核实释放与授权 |
+
+不同端口、普通标签页不能证明登录隔离。不得尝试挤掉他人会话、修改回调白名单或关闭认证。项目脚本和运维负责验证回调、真实角色、会话隔离、共享数据库兼容性及正在执行的作业，程序负责根据声明和探测阻止冲突。
+
+## 申请、组批与释放
+
+1. `acceptance request` 可在目标实例启动前排队。指定 `instance_id`、`profile`、`requirements`、`criteria` 和 `cases`，用 `conditions` 记录所需角色、测试数据、入口和等待条件，禁止写入秘密。省略 `version` 表示开验时重新核实已选组合的最新代码。指定时只接受相应的完整固定版本 ID，历史 `saved` 来源必须指定。`exclusive:true` 要求单独组批，`requires_output:true` 要求有可读取产出，用例需要基准时列出 `baselines`。省略实例 ID 仅用于原有全局预览。
 
 ```json
-{"id":"export-check","task":"1002","criteria":"评分表跨页不截断","cases":["第二页重复表头","最后一行完整"],"conditions":"脱敏样例 3","requirements":"导出需求第 2 版","requires_output":true,"profile":"local"}
+{"id":"export-check","task":"1002","instance_id":"joint","profile":"local","criteria":"评分表跨页不截断","cases":["第二页重复表头","最后一行完整"],"conditions":"脱敏样例 3，真实测试账号登录","requirements":"导出需求第 2 版","requires_output":true}
 ```
 
-2. 运维会话按[预览与部署指引](operations.md)准备实际版本。指定旧版、维护基线、互斥方案先核实重建范围。`acceptance start` 取排队顺序中相容的项目，或传 `requests` 指定本批请求 ID。传 `setup` 记录环境、测试数据、数据库结构和互斥资源。检查返回值中的 active 和 queue，阻塞项留在队列。此时不得增加环境、分支或容器。
-3. 只允许一个活动批次。冻结预览树、版本、实际入口、环境配置和所用样本。不要部署、重启、切换环境或修改受保护数据。开发会话可以继续编写代码、保存快照和提交下一批请求。共用账号或数据时串行执行。多个任务在同一批中仍各自判断。
-4. 各开发会话对照 `.dev-mgmt/acceptance/<批次>/manifest.yaml`、`criteria.md` 与 `cases.yaml` 在实际入口执行。按真实结果登记 `acceptance result`，outcome 可用 passed、failed、blocked、interrupted。记录执行步骤、预期、实际、缺陷和证据。复跑会新增执行记录。要求基准时必须写 comparison。未验证的任务不能因为同批部署而标通过。
+2. 运维用 `acceptance next` 查 `busy`、`waiting`、`candidate` 或 `empty`，按队列顺序优先处理可执行项。`next` 是待复核候选，`waiting` 说明未满足条件。若目标服务尚未启动或输入仍为实时目录，按[预览与部署指引](operations.md)选择固定方案，必要时先与用户对齐何时交接同一入口。不要因排队自动创建、抢占或替换服务。用户想改变范围时可确认 `acceptance withdraw`，例如 `{"id":"export-check","reason":"改验指定版本","confirm":true}`，再重新申请。活动批次按结束流程处理。
+3. 运维执行 `acceptance start`，例如 `{"instance_id":"joint","requests":["export-check"],"setup":"开发版，样例 3，测试登录入口"}`。省略 `requests` 时按队列相容性组批。检查返回的 `active`、`queue` 和原因，未进入批次的请求继续等待。等待期间代码或依赖改变时，更新目标、复跑失效检查，再重新组批。明示旧版本的请求不可换成最新版。
+4. 开发会话在实际入口按 `.dev-mgmt/acceptance/<批次>/manifest.yaml`、`criteria.md` 和 `cases.yaml` 验证。`acceptance result` 的 `outcome` 取 `passed`、`failed`、`blocked`、`interrupted`。涉及 `sso` 或 `account` 的实例通过前必须有真实登录核验及脱敏证据，设置 `login_verified:true`。这项是执行人的核验声明，程序还会复查版本、服务、入口与样本。没有真实核验时不能用模拟登录或公开页代替。记录步骤、预期、实际、缺陷及证据，复跑追加记录。要求基准时写 `comparison`。
 
 ```json
-{"batch":"batch-实际ID","task":"1002","outcome":"passed","evidence":"样例 3 导出共两页，第二页有表头且末行完整","artifacts":["table-run-2"]}
+{"batch":"batch-实际ID","task":"1002","outcome":"passed","login_verified":true,"evidence":"实际回调到 joint，测试角色符合预期。样例 3 导出共两页，第二页有表头且末行完整","artifacts":["table-run-2"]}
 ```
 
-5. 主会话或运维会话核实每项结论、成果可读、后台作业已停止后执行 `acceptance finish`，输入 `{"batch":"批次ID","jobs_stopped":true}`。需中断时另加 interrupt、confirm 和 reason。异常退出后先核实作业、环境版本和进度，不能仅因会话失联就解除占用。释放后复查最新汇集、待部署候选和排队请求。服务仍待切换时按部署策略执行。联合验收结论仅适用于已验证组合，不能直接证明某个分支可独立交付。
+5. 主会话协调运维核实用户已结束操作、登录回调与异步作业已停止、结论和成果已保存。用 `acceptance finish` 输入 `{"batch":"批次ID","jobs_stopped":true}`。中断时还需 `interrupt`、`confirm` 和 `reason`。释放后查返回的 `queue` 和 `acceptance next`。在原授权内核实下一项，缺少用户登录或共享覆盖授权时停在该步骤。不会自动切换其他实例，也不把联合验收当成单个分支的独立交付证明。
 
-共享批次会先在 `state/acceptance.yaml` 中登记占用。`active.phase` 为 `pinning` 或 `releasing` 时，保持冻结，不得追加验收结论。前者需核实实际占用、停止作业并确认中断。后者按原批次 ID 核实释放结果，使用同一 ID 继续 `acceptance finish`。释放脚本必须识别原批次，支持同一批次重复核实，并拒绝释放他人占用。
+共享批次先在 `state/acceptance.yaml` 中登记占用。`active.phase` 为 `pinning` 或 `releasing` 时保持冻结，不追加结论。前者需核实占用、停止作业并确认中断，后者按原批次 ID 核实释放结果并继续 `acceptance finish`。失联、离线、轮换和超时不能证明占用已解除。释放脚本须识别原批次，支持同一批次重复核实，拒绝释放他人占用。
 
 ## 保存、查看和对比
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -17,12 +18,13 @@ type watchArgs struct {
 	Once  bool `json:"once"`
 }
 type watcherState struct {
-	ID        string `json:"id"`
-	PID       int    `json:"pid"`
-	At        string `json:"at"`
-	Status    string `json:"status"`
-	LastError string `json:"last_error,omitempty" yaml:"last_error,omitempty"`
-	PollOnly  bool   `json:"poll_only" yaml:"poll_only"`
+	Instances map[string]string `json:"instances,omitempty" yaml:"instances,omitempty"`
+	ID        string            `json:"id"`
+	PID       int               `json:"pid"`
+	At        string            `json:"at"`
+	Status    string            `json:"status"`
+	LastError string            `json:"last_error,omitempty" yaml:"last_error,omitempty"`
+	PollOnly  bool              `json:"poll_only" yaml:"poll_only"`
 }
 
 func watchPreview(w *workspace, a watchArgs) (any, error) {
@@ -71,6 +73,8 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 	defer poll.Stop()
 	check := time.NewTicker(time.Second)
 	defer check.Stop()
+	dirty := map[string]bool{}
+	full := true
 	tick := func() error {
 		un, e := w.lock("workspace")
 		if e != nil {
@@ -87,12 +91,30 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 			state.Status = "disabled"
 			return nil
 		}
+		live, e := w.instances()
+		if e != nil {
+			return e
+		}
+		dirs, e := w.watchSources(live)
+		if e != nil {
+			return e
+		}
 		if watcher != nil {
 			available := map[string]bool{}
 			for _, p := range watcher.WatchList() {
 				available[p] = true
 			}
-			for _, rel := range []string{"worktrees/tasks", meta + "/operations"} {
+			// Subscribe to the index itself (atomic renames are delivered on
+			// its parent). Ignore deployment logs and watcher receipts.
+			dir, e := w.db("state", "operations")
+			if e != nil {
+				return e
+			}
+			if !available[dir] && watcher.Add(dir) != nil {
+				state.PollOnly = true
+			}
+			delete(available, dir)
+			for _, rel := range dirs {
 				dir, e := w.path(rel)
 				if e != nil {
 					return e
@@ -107,7 +129,9 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 					if p != dir && protected(d.Name()) {
 						return fs.SkipDir
 					}
-					if !available[p] {
+					if available[p] {
+						delete(available, p)
+					} else {
 						if e := watcher.Add(p); e != nil {
 							state.PollOnly = true
 							return fs.SkipDir
@@ -119,6 +143,19 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 					state.PollOnly = true
 				}
 			}
+			for p := range available {
+				_ = watcher.Remove(p)
+			}
+		}
+		if len(live) > 0 {
+			if full {
+				clear(dirty)
+			}
+			return w.watchInstances(live, &state, dirty)
+		}
+		if len(dirs) == 1 && !w.Config.Preview.Include {
+			state.Status = "idle"
+			return nil
 		}
 		s, e := w.refresh(refreshArgs{})
 		state.Status = s.Status
@@ -144,6 +181,18 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 			if ev.Op == fsnotify.Chmod || protected(filepath.Base(ev.Name)) {
 				continue
 			}
+			rel := w.rel(ev.Name)
+			switch {
+			case strings.HasPrefix(rel, meta+"/state/operations/") && rel != meta+"/"+instancesFile:
+				continue
+			case strings.HasPrefix(rel, "worktrees/tasks/"):
+				parts := strings.SplitN(rel, "/", 5)
+				if len(parts) >= 4 {
+					dirty[strings.Join(parts[:4], "/")] = true
+				}
+			default:
+				full = true
+			}
 			delay.Reset(time.Duration(a.Delay) * time.Millisecond)
 			continue
 		case _, ok := <-watchErrors:
@@ -152,9 +201,11 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 				continue
 			}
 			state.PollOnly = true
+			full = true
 			delay.Reset(time.Second)
 			continue
 		case <-poll.C:
+			full = true
 			delay.Reset(time.Millisecond)
 			continue
 		case <-delay.C:
@@ -163,6 +214,8 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 				state.Status = "retry"
 				state.LastError = scrub([]byte(e.Error()))
 			}
+			clear(dirty)
+			full = e != nil
 		}
 		state.At = now()
 		if err = w.save("state/watcher.yaml", state); err != nil {

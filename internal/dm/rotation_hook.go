@@ -60,7 +60,7 @@ func hookOutput(in io.Reader) Object {
 	return Object{}
 }
 
-const dispatchHint = "本项目使用 dev-mgmt。若用户请求启动、运行、重启、停止、构建或部署项目服务，先使用 dev-mgmt:workspace 的 ops route。主工作会话不得直接运行脚本或启动服务。核实已绑定的运维管理会话，缺少本次跨会话发送授权时先询问；若已有进程，交接现场并避免重复启动。仅咨询时不执行。"
+const dispatchHint = "本项目使用 dev-mgmt。若用户请求启动、运行、重启、停止、构建或部署项目服务，先使用 dev-mgmt:workspace 的 ops route。主工作会话不得直接运行脚本或启动服务。由运维用 ops resolve 确认分别运行、组合或全部集成，检查数据库、队列和登录占用。核实已绑定的运维管理会话，缺少本次跨会话发送授权时先询问；若已有进程，交接现场并避免重复启动。仅咨询时不执行。"
 
 func (w *workspace) lifecycle(a lifecycleEvent) string {
 	var s sessions
@@ -87,7 +87,7 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 	hint := ""
 	if a.Event == "UserPromptSubmit" && self.Role != "operations" {
 		prompt := strings.ToLower(a.Prompt)
-		for _, signal := range []string{"启动", "重启", "停掉", "停服务", "停止", "关闭服务", "运行项目", "运行服务", "开工", "跑起来", "本地跑一下", "拉起", "部署", "构建服务", "start", "stop", "deploy", "bring up", "run the project"} {
+		for _, signal := range []string{"启动", "重启", "停掉", "停服务", "停止", "关闭服务", "运行项目", "运行服务", "开工", "再开一套", "分别运行", "组合预览", "集成预览", "跑起来", "本地跑一下", "拉起", "部署", "构建服务", "start", "stop", "deploy", "bring up", "run the project"} {
 			if strings.Contains(prompt, signal) {
 				hint = dispatchHint
 				break

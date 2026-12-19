@@ -9,9 +9,10 @@ import (
 // Routing is a proposal. It cannot send a desktop message or serve as a
 // delivery receipt. Even "start locally" belongs to the bound operator.
 type opsRouteArgs struct {
-	Request  string `json:"request"`
-	Task     string `json:"task"`
-	Existing string `json:"existing"`
+	Request  string   `json:"request"`
+	Task     string   `json:"task"`
+	Existing string   `json:"existing"`
+	Tasks    []string `json:"tasks,omitempty"`
 }
 
 func (b rotationBook) opsRoute(s sessions, actor string) Object {
@@ -36,7 +37,10 @@ func routeOperations(w *workspace, a opsRouteArgs) (any, error) {
 		return nil, errors.New("请提供已脱敏的运维请求和已有运行情况")
 	}
 	if a.Task != "" {
-		if _, e := w.task(a.Task); e != nil {
+		a.Tasks = append(a.Tasks, a.Task)
+	}
+	for _, id := range a.Tasks {
+		if _, e := w.task(id); e != nil {
 			return nil, e
 		}
 	}
@@ -51,8 +55,10 @@ func routeOperations(w *workspace, a opsRouteArgs) (any, error) {
 	result := b.opsRoute(s, w.Actor)
 	result["request"] = a.Request
 	result["task"] = a.Task
+	result["tasks"] = a.Tasks
+	result["origin_task"] = s.find(w.Actor).Task
 	result["existing"] = a.Existing
-	result["instructions"] = "先核对已在运行或启动中的进程、端口、容器、数据卷与环境，复用现场，只补必要操作，回报就绪检查和访问地址。"
+	result["instructions"] = "由运维用 ops resolve 区分分别运行、组合和全部集成，核对运行方案、现有进程、端口、容器、数据库、队列和登录入口。歧义或干扰先弹框确认，复用现场，只补必要操作，回报就绪检查和访问地址。"
 	return result, nil
 }
 

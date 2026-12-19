@@ -1,0 +1,201 @@
+package dm
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+func (w *workspace) liveRecord(run *instanceRun) (runtimeStatus, error) {
+	if run != nil {
+		live, e := w.instances()
+		return live[run.Target.ID], e
+	}
+	var old runtimeStatus
+	e := optional(w.read(endpointsFile, &old))
+	return old, e
+}
+
+func (w *workspace) saveLive(r runtimeStatus) error {
+	live, e := w.instances()
+	if e != nil {
+		return e
+	}
+	live[r.Run.Target.ID] = r
+	return w.save(instancesFile, live)
+}
+
+func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instances, active string) (opsSpec, trust, []resourceIssue, error) {
+	s, a, e := w.trusted(t.Profile)
+	if e != nil {
+		return s, a, nil, e
+	}
+	need, e := limitServices(&s, t.Services)
+	if e != nil {
+		return s, a, nil, e
+	}
+	if len(need) == 0 {
+		return s, a, nil, errors.New("请为所选实例配置工作区服务")
+	}
+	old := live[t.ID]
+	if old.Version != "" && (old.Config != s.Hash || fingerprint(old.Run.Target) != fingerprint(t)) {
+		return s, a, nil, errors.New("实例绑定或配置已变化，请先核实原运行方案")
+	}
+	if old.Hold != "" || active == "legacy" || active == t.ID {
+		return s, a, nil, fmt.Errorf("FROZEN 实例 %s 已由人工联调或验收占用", t.ID)
+	}
+	s.Run = &instanceRun{Target: t, Direct: map[string]string{}, Directories: map[string]string{}, Ports: map[string]int{}}
+	issues := live.assignResources(&s, active)
+	if len(issues) > 0 {
+		return s, a, issues, nil
+	}
+	if old.Version != "" && (fingerprint(old.Run.Ports) != fingerprint(s.Run.Ports) || !slices.Equal(old.Run.Claims, s.Run.Claims)) {
+		return s, a, nil, errors.New("端口或资源记录与原运行方案不一致")
+	}
+	if stop || restart && old.Version != "" && len(old.Run.Direct) == 0 {
+		if old.Version == "" {
+			return s, a, nil, errors.New("实例已停止")
+		}
+		s.Run = old.Run
+		return s, a, nil, nil
+	}
+	for _, n := range s.Order {
+		b := s.Placements[n]
+		if b.Source == "workspace" && (s.Hosts[b.Host].Kind != "local" || s.Services[n].Update == "build_and_restart") {
+			s.Run.Target.Fixed = true
+		}
+	}
+	if t.Watch && (s.Run.Target.Fixed || t.Source.Kind != "worktrees" || t.Source.Content != "working") {
+		return s, a, nil, errors.New("仅工作树实时运行可开启监听")
+	}
+	e = w.instanceCode(s.Run, need)
+	s.Run.Target = t
+	return s, a, nil, e
+}
+
+// One parent plan reserves the full set before touching a service. Each child
+// then goes through the same checked deploy/rollback path as legacy profiles.
+func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
+	if a.Restart == nil {
+		a.Restart = []string{}
+	}
+	sc := scope{Args: a, Jobs: map[string]job{}, Tasks: []string{}, Order: []string{}, Prompts: []string{}, Shared: []string{}, Blocked: []string{}}
+	old, e := w.liveRecord(nil)
+	if e != nil {
+		return sc, e
+	}
+	if old.Version != "" || len(old.Services) > 0 {
+		return sc, errors.New("原运行方案仍在使用，先确认交接，保留已有服务")
+	}
+	if e = w.checkInterrupted(); e != nil {
+		return sc, e
+	}
+	live, e := w.instances()
+	if e != nil {
+		return sc, e
+	}
+	targets, e := w.resolveTargets(a, live)
+	if e != nil {
+		return sc, e
+	}
+	active, e := w.activeInstance()
+	if e != nil {
+		return sc, e
+	}
+	for _, t := range targets {
+		unit := opsPlanArgs{Profile: t.Profile, Stop: a.Action == "stop"}
+		s, trust, issues, e := w.prepareInstance(t, unit.Stop, a.Action == "restart", live, active)
+		if e != nil {
+			return sc, e
+		}
+		if len(issues) > 0 {
+			sc.Issues = append(sc.Issues, issues...)
+			for _, i := range issues {
+				sc.Blocked = append(sc.Blocked, fmt.Sprintf("%s 与 %s 争用 %s/%s", t.ID, i.Owner, i.Resource.Kind, i.Resource.Key))
+			}
+			continue
+		}
+		if a.Action == "restart" {
+			for _, n := range s.Order {
+				if s.Services[n].Update != "reuse" {
+					unit.Restart = append(unit.Restart, n)
+				}
+			}
+		}
+		one, _, err := w.planScope(unit, s, trust)
+		if err != nil {
+			return sc, err
+		}
+		sc.Units = append(sc.Units, one)
+		sc.Order = append(sc.Order, t.ID)
+		sc.Blocked = append(sc.Blocked, one.Blocked...)
+		sc.Prompts = append(sc.Prompts, one.Prompts...)
+		live[t.ID] = runtimeStatus{Version: one.Version, Run: s.Run}
+	}
+	slices.Sort(sc.Prompts)
+	sc.Prompts = slices.Compact(sc.Prompts)
+	return sc, nil
+}
+
+func (w *workspace) executionSpec(sc scope) (opsSpec, trust, error) {
+	if sc.Run == nil {
+		return w.trusted(sc.Args.Profile)
+	}
+	live, e := w.instances()
+	if e != nil {
+		return opsSpec{}, trust{}, e
+	}
+	active, e := w.activeInstance()
+	if e != nil {
+		return opsSpec{}, trust{}, e
+	}
+	spec, a, conflicts, e := w.prepareInstance(sc.Run.Target, sc.Args.Stop, len(sc.Args.Restart) > 0, live, active)
+	if len(conflicts) > 0 {
+		e = errors.New("PLAN_CHANGED 资源占用已变化")
+	}
+	return spec, a, e
+}
+
+func (w *workspace) selectVersion(in opsPlanArgs, s opsSpec, sc *scope) (*version, error) {
+	if s.Run != nil {
+		return &s.Run.Code, nil
+	}
+	for _, n := range s.Order {
+		if s.Placements[n].Source == "workspace" {
+			return nil, errors.New("需要通过 ops resolve 选择实例与代码来源")
+		}
+	}
+	if e := w.checkInterrupted(); e != nil {
+		return nil, e
+	}
+	live, e := w.instances()
+	if e != nil {
+		return nil, e
+	}
+	for _, r := range live {
+		if r.Version != "" {
+			return nil, errors.New("已有独立实例，旧版计划不能接管")
+		}
+	}
+	p, e := w.preview()
+	if e != nil {
+		return nil, e
+	}
+	if p.Current != nil {
+		sc.Current = p.Current.ID
+		if e = w.verifyVersion(p.Current); e != nil {
+			return nil, e
+		}
+	}
+	v := p.Current
+	if !in.Stop && p.Candidate != nil {
+		v = p.Candidate
+	}
+	if v == nil {
+		return nil, errors.New("先生成本轮预览")
+	}
+	if v.ID != "preview-"+fingerprint(v.Input)[:24] {
+		return nil, errors.New("预览输入异常")
+	}
+	return v, nil
+}

@@ -28,7 +28,7 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 	if d.ID != in.ID || d.State != "planned" || fingerprint(d.Scope) != d.Key {
 		return nil, errors.New("计划已使用、失效或内容异常，需重新计划")
 	}
-	if d.Planner != w.Actor {
+	if d.Planner != w.Actor || d.CLI != Version {
 		return nil, errors.New("计划来自其他会话或旧版本，请由当前运维重新计划并核对授权")
 	}
 	if in.Decision == "cancel" || in.Decision == "defer" {
@@ -41,6 +41,15 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 	slices.Sort(in.Hosts)
 	if len(d.Scope.Prompts) > 0 && (!in.Confirm || !slices.Equal(in.Hosts, d.Scope.Prompts)) {
 		return nil, errors.New("REQUIRES_CONFIRMATION 需要本次目标的明确授权，按计划传入全部 hosts")
+	}
+	if d.Scope.Run != nil {
+		return nil, errors.New("子计划不能单独执行")
+	}
+	if len(d.Scope.Units) > 0 {
+		return w.applyInstances(&d)
+	}
+	if e := w.checkInterrupted(); e != nil {
+		return nil, e
 	}
 	result, e := w.executeDeployment(&d)
 	if e != nil {
@@ -69,11 +78,11 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	if e != nil || time.Now().After(expires) {
 		return result, errors.New("计划已过期")
 	}
-	if frozen, e := w.frozen(); e != nil || frozen {
+	if frozen, e := w.frozen(); e != nil || frozen && d.Scope.Run == nil {
 		return result, errors.New("FROZEN 验收期间禁止切换")
 	}
 	sc := d.Scope
-	spec, a, e := w.trusted(sc.Args.Profile)
+	spec, a, e := w.executionSpec(sc)
 	if e != nil {
 		return result, e
 	}
@@ -84,11 +93,11 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	if fingerprint(fresh) != d.Key || len(fresh.Blocked) > 0 {
 		return result, errors.New("PLAN_CHANGED 目标状态、配置、占用、候选或构建产物已变化")
 	}
-	var previous runtimeStatus
-	if e = optional(w.read(endpointsFile, &previous)); e != nil {
+	previous, e := w.liveRecord(sc.Run)
+	if e != nil {
 		return result, e
 	}
-	if len(previous.Services) > 0 && previous.Profile != spec.Profile {
+	if (sc.Run == nil || previous.Version != "") && len(previous.Services) > 0 && previous.Profile != spec.Profile {
 		return result, errors.New("请先核实并停止此前管理的运行方案")
 	}
 	d.State = "building"
@@ -120,10 +129,34 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		}
 		inputs[id] = in
 	}
+	if sc.Run != nil && len(sc.Shared) > 0 {
+		d.LeaseState = "acquiring"
+		if e = d.save(w); e != nil {
+			return result, e
+		}
+	}
 	if e = w.leases(spec, sc.Shared, "acquire", "release", d.ID); e != nil {
+		if errors.Is(e, errLeaseRefused) && !errors.Is(e, errLeaseUncertain) {
+			d.LeaseState = ""
+		}
 		return result, e
 	}
-	defer func() { err = errors.Join(err, w.leases(spec, sc.Shared, "release", "", d.ID)) }()
+	defer func() {
+		if release := w.leases(spec, sc.Shared, "release", "", d.ID); release != nil {
+			err = errors.Join(err, release)
+			if d.LeaseState != "" {
+				d.State = "failed"
+			}
+		} else if d.LeaseState != "" {
+			d.LeaseState = "released"
+		}
+	}()
+	if d.LeaseState != "" {
+		d.LeaseState = "held"
+		if e = d.save(w); e != nil {
+			return result, e
+		}
+	}
 	again, e := w.spec(spec.Profile)
 	if e != nil || again.Hash != spec.Hash {
 		return result, errors.New("部署前方案已变化")
@@ -139,21 +172,34 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 			}
 		}
 	}
-	prior, e := w.preview()
+	if sc.Run != nil {
+		checked, _, err := w.executionSpec(sc)
+		if err != nil || checked.Hash != spec.Hash || fingerprint(checked.Run) != fingerprint(sc.Run) {
+			return result, errors.New("PLAN_CHANGED 准备期间内容、资源或运行约束变化，请重新计划")
+		}
+	}
+	prior, e := w.priorPreview(sc.Run, previous)
 	if e != nil {
 		return result, e
 	}
-	switched := prior.Current == nil || prior.Current.ID != v.ID
+	switched := !sc.Args.Stop && (prior.Current == nil || prior.Current.ID != v.ID)
 	d.State = "switching"
 	if e = d.save(w); e != nil {
 		return result, e
 	}
 	previousVersion := prior.Current
-	result = runtimeStatus{Profile: spec.Profile, Version: v.ID, Config: spec.Hash, Plan: d.ID, Services: map[string]serviceStatus{}}
+	result = runtimeStatus{Run: sc.Run, Previous: previous.Version, Profile: spec.Profile, Version: v.ID, Config: spec.Hash, Plan: d.ID, Services: map[string]serviceStatus{}}
+	if previous.Version == v.ID && !sc.Args.Stop {
+		result.Previous = previous.Previous
+	}
 	var touched []string
 	rollback := func(cause error) error {
 		errs := []error{cause}
-		if switched && previousVersion == nil {
+		if switched && sc.Run != nil {
+			if e := w.undoInstance(sc.Run, previous.Run); e != nil {
+				errs = append(errs, e)
+			}
+		} else if switched && previousVersion == nil {
 			errs = append(errs, errors.New("首次部署缺少旧预览，已保留新工作树待核对"))
 		} else if switched {
 			if e := w.publish(&prior, previousVersion); e != nil {
@@ -178,7 +224,7 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 			}
 			// Another operator can deploy the very same revision. A matching
 			// commit alone is not authority to replace their instance.
-			replaced := actual.State != "absent" && (actual.Owner != before.Owner || before.Resource != "" && actual.Resource != before.Resource)
+			replaced := actual.State != "absent" && ((actual.Owner != before.Owner && (sc.Run == nil || before.State != "absent")) || before.Resource != "" && actual.Resource != before.Resource)
 			unexpected := actual.State != "absent" && actual.Revision != in.Revision && actual.Revision != in.Previous
 			if len(spec.Services[id].Actions["rollback"]) == 0 || e != nil || actual.Occupied || replaced || unexpected {
 				d.Results[id] = "manual_recovery"
@@ -210,11 +256,17 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 				}
 				previous.Services[id] = item
 			}
-			errs = append(errs, w.save(endpointsFile, previous))
+			if sc.Run == nil {
+				errs = append(errs, w.save(endpointsFile, previous))
+			}
 		}
 		return errors.Join(errs...)
 	}
-	if switched {
+	if switched && sc.Run != nil {
+		if e = w.installInstance(sc.Run, previous.Run); e != nil {
+			return result, rollback(e)
+		}
+	} else if switched {
 		if prior.Candidate == nil || fingerprint(prior.Candidate) != fingerprint(v) {
 			return result, errors.New("候选已变化")
 		}
@@ -264,7 +316,11 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	if sc.Args.Stop {
 		result.Version = ""
 	}
-	if e, undoErr := w.publishRuntime(result); e != nil {
+	if sc.Run != nil {
+		if e = w.saveLive(result); e != nil {
+			return result, rollback(e)
+		}
+	} else if e, undoErr := w.publishRuntime(result); e != nil {
 		err = rollback(e)
 		if undoErr != nil {
 			d.State = "failed"

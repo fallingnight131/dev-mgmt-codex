@@ -33,6 +33,9 @@ func mockService() error {
 		return fmt.Errorf("invalid target")
 	}
 	enc := json.NewEncoder(os.Stdout)
+	if in.Instance != "" && in.Service != "" {
+		return mockInstance(in, enc)
+	}
 	raw, _ := os.ReadFile("scenario")
 	scenario := string(raw)
 	if in.Action == "probe" {
@@ -257,6 +260,7 @@ func setupOps(s sandbox) {
 func TestOps(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	s.create("1", "web")
 	src := filepath.Join(s.tree("1", "web"), "main.txt")
 	write(t, src, "v1")

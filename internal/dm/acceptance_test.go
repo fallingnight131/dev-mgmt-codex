@@ -57,6 +57,7 @@ func TestAssets(t *testing.T) {
 func TestAcceptance(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	for _, id := range []string{"1", "2"} {
 		s.create(id, "web")
 		write(t, filepath.Join(s.tree(id, "web"), id+".txt"), "old")

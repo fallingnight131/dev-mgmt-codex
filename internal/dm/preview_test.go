@@ -3,9 +3,17 @@ package dm
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
+// These regression cases exercise the pre-0.2 opt-in integration list.
+func useLegacySelection(s sandbox) {
+	s.t.Helper()
+	p := s.file(meta + "/workspace.yaml")
+	legacy := strings.NewReplacer("auto_include_new_tasks: false", "auto_include_new_tasks: true", "environment: instance", "environment: preview")
+	write(s.t, p, legacy.Replace(content(s.t, p)))
+}
 func (s sandbox) preview(id, name string) string {
 	return s.file("worktrees/preview/" + id + "/" + name)
 }
@@ -13,6 +21,7 @@ func (s sandbox) refresh() Object { s.t.Helper(); return s.ok("ops", "preview re
 func TestPreview(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	s.create("1", "web")
 	dir := s.tree("1", "web")
 	src := filepath.Join(dir, "main.txt")
@@ -58,6 +67,7 @@ func TestPreview(t *testing.T) {
 func TestPreviewConflict(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web", "api")
+	useLegacySelection(s)
 	s.create("1", "web")
 	s.create("2", "web", "api")
 	s.create("3", "api")

@@ -8,6 +8,9 @@ import (
 )
 
 type runtimeStatus struct {
+	Run      *instanceRun             `json:"run,omitempty" yaml:"run,omitempty"`
+	Hold     string                   `json:"hold,omitempty" yaml:"hold,omitempty"`
+	Previous string                   `json:"previous,omitempty" yaml:"previous,omitempty"`
 	Profile  string                   `json:"profile"`
 	Version  string                   `json:"version"`
 	Plan     string                   `json:"plan"`

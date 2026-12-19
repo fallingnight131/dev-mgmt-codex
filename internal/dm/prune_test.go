@@ -9,6 +9,7 @@ import (
 func TestPrune(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	s.create("1", "web")
 	var all []string
 	for i := 1; i <= 4; i++ {

@@ -9,6 +9,7 @@ import (
 )
 
 type request struct {
+	Instance     string   `json:"instance_id,omitempty" yaml:"instance_id,omitempty"`
 	ID           string   `json:"id,omitempty"`
 	Task         string   `json:"task"`
 	Criteria     string   `json:"criteria"`
@@ -28,6 +29,7 @@ type queued struct {
 	Reason  string  `json:"reason,omitempty"`
 }
 type batch struct {
+	Instance string                  `json:"instance_id,omitempty" yaml:"instance_id,omitempty"`
 	Phase    string                  `json:"phase,omitempty" yaml:"phase,omitempty"`
 	Pinned   []string                `json:"pinned,omitempty"`
 	SpecHash string                  `json:"spec_hash,omitempty" yaml:"spec_hash"`
@@ -89,6 +91,18 @@ func requestAcceptance(w *workspace, r request) (any, error) {
 	if r.ID == "" {
 		r.ID = "req-" + token()[:12]
 	}
+	if r.Instance != "" {
+		if !validInstanceID(r.Instance) {
+			return nil, errors.New("请使用有效实例标识")
+		}
+		m, err := w.instances()
+		if err != nil {
+			return nil, err
+		}
+		if r.Profile == "" {
+			r.Profile = m[r.Instance].Profile
+		}
+	}
 	if r.Profile == "" {
 		r.Profile = w.Config.Operations.Default
 	}
@@ -105,6 +119,9 @@ func requestAcceptance(w *workspace, r request) (any, error) {
 		var v version
 		if e = w.read("state/previews/"+r.Version+".yaml", &v); e != nil {
 			return nil, e
+		}
+		if v.ID != r.Version || v.Input.Branch == "instance-live" || r.Instance == "" && instanceVersion(v) {
+			return nil, errors.New("请明确固定版本及对应验收实例")
 		}
 		if ok, err := w.retained(v); err != nil || !ok {
 			return nil, errors.New("指定的验收版本已不可用")
@@ -135,6 +152,7 @@ func requestAcceptance(w *workspace, r request) (any, error) {
 }
 
 type startBatch struct {
+	Instance string   `json:"instance_id,omitempty" yaml:"instance_id,omitempty"`
 	Requests []string `json:"requests"`
 	Profile  string   `json:"profile"`
 	Setup    string   `json:"setup"`
@@ -154,6 +172,10 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if len(a.Queue) == 0 {
 		return nil, errors.New("没有待验收任务")
 	}
+	v, e := w.batchVersion(&in)
+	if e != nil {
+		return nil, e
+	}
 	if in.Profile == "" {
 		in.Profile = w.Config.Operations.Default
 	}
@@ -163,19 +185,22 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if e = safeText(in.Setup); e != nil {
 		return nil, e
 	}
-	p, e := w.preview()
+	b := batch{Instance: in.Instance, ID: "batch-" + token()[:12], Started: now(), Tasks: map[string]queued{}, Version: *v, Setup: in.Setup, Profile: in.Profile, Results: map[string]outcome{}, Samples: map[string]pinnedSample{}}
+	b.Runtime, e = w.checkBatchRuntime(&b)
 	if e != nil {
 		return nil, e
 	}
-	if e = w.verifyVersion(p.Current); e != nil {
-		return nil, e
+	var instance *instanceRun
+	if b.Instance != "" {
+		entries, err := w.instances()
+		if err != nil {
+			return nil, err
+		}
+		instance = entries[b.Instance].Run
 	}
-	v := p.Current
-	b := batch{ID: "batch-" + token()[:12], Started: now(), Tasks: map[string]queued{}, Version: *v, Setup: in.Setup, Profile: in.Profile, Results: map[string]outcome{}, Samples: map[string]pinnedSample{}}
-	b.Runtime, e = w.verifiedRuntime(in.Profile, v)
-	if e != nil {
-		return nil, e
-	}
+	// A fixed combination only needs one source check per batch, even for
+	// many requests. Legacy previews still compare each task separately.
+	var latest *bool
 	exclusive := false
 	pending := []queued{}
 	for _, q := range a.Queue {
@@ -188,19 +213,24 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 			q.Reason = "等待后续组批"
 		case duplicate || exclusive || r.Exclusive && len(b.Tasks) > 0:
 			q.Reason = "按要求单独验收"
+		case r.Instance != in.Instance:
+			q.Reason = "等待指定运行实例 " + r.Instance
 		case r.Profile != in.Profile:
 			q.Reason = "等待运行配置 " + r.Profile
 		case r.Version != "" && v.ID != r.Version:
 			q.Reason = "等待预览 " + r.Version
-		case !present:
+		case !present || instance != nil && !runsTask(instance, r.Task):
 			q.Reason = "运行组合未包含任务"
 		case r.Version == "":
 			t, err := w.task(r.Task)
 			if err != nil {
 				return nil, err
 			}
-			current, err := w.snapshotTask(t)
-			if err != nil || fingerprint(current) != fingerprint(x.Repos) {
+			if latest == nil || instance == nil {
+				current := w.latestInputs(b, t, x)
+				latest = &current
+			}
+			if !*latest {
 				q.Reason = "最新任务版本尚未生效"
 			}
 		}
@@ -240,6 +270,12 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if instance != nil {
+		if _, e = limitServices(&spec, instance.Target.Services); e != nil {
+			return nil, e
+		}
+		spec.Run = instance
+	}
 	b.SpecHash = spec.Hash
 	for _, id := range spec.Order {
 		host := spec.Placements[id].Host
@@ -275,7 +311,7 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 		}
 		return errors.Join(cause, w.save(acceptanceFile, original))
 	}
-	live, err := w.verifiedRuntime(b.Profile, v)
+	live, err := w.checkBatchRuntime(&b)
 	if err != nil || fingerprint(live) != fingerprint(b.Runtime) {
 		return nil, undo(errors.New("取得验收占用时实际版本发生变化"))
 	}
@@ -287,12 +323,13 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 }
 
 type resultArgs struct {
-	Batch      string   `json:"batch"`
-	Task       string   `json:"task"`
-	Outcome    string   `json:"outcome"`
-	Evidence   string   `json:"evidence"`
-	Artifacts  []string `json:"artifacts"`
-	Comparison string   `json:"comparison"`
+	LoginVerified bool     `json:"login_verified,omitempty" yaml:"login_verified,omitempty"`
+	Batch         string   `json:"batch"`
+	Task          string   `json:"task"`
+	Outcome       string   `json:"outcome"`
+	Evidence      string   `json:"evidence"`
+	Artifacts     []string `json:"artifacts"`
+	Comparison    string   `json:"comparison"`
 }
 type outcome struct {
 	ID     string     `json:"id"`
@@ -344,10 +381,14 @@ func resultAcceptance(w *workspace, in resultArgs) (any, error) {
 		return nil, e
 	}
 	if in.Outcome == "passed" {
-		if e = w.verifyVersion(&b.Version); e != nil {
-			return nil, e
+		if b.Instance == "" {
+			if e = w.verifyVersion(&b.Version); e != nil {
+				return nil, e
+			}
+		} else if b.Runtime["login_required"] == true && !in.LoginVerified {
+			return nil, errors.New("需要真实登录核验与脱敏证据")
 		}
-		runtime, err := w.verifiedRuntime(b.Profile, &b.Version)
+		runtime, err := w.checkBatchRuntime(b)
 		if err != nil || fingerprint(runtime) != fingerprint(b.Runtime) {
 			return nil, errors.New("实测运行版本或环境已变化，需复验")
 		}
@@ -448,6 +489,13 @@ func finishAcceptance(w *workspace, in finishArgs) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		if b.Instance != "" {
+			entries, readErr := w.instances()
+			if readErr != nil || entries[b.Instance].Version != b.Version.ID {
+				return nil, errors.New("请核实原验收实例及共享占用")
+			}
+			spec.Run = entries[b.Instance].Run
+		}
 		if spec.Hash != b.SpecHash {
 			return nil, errors.New("共享环境绑定已经变化，先核对和恢复原绑定")
 		}
@@ -469,7 +517,11 @@ func finishAcceptance(w *workspace, in finishArgs) (any, error) {
 		return nil, e
 	}
 	result := Object{"released": b.ID, "results": b.Results, "queued": len(a.Queue)}
-	if w.Config.Preview.Refresh {
+	if b.Instance != "" {
+		if next, err := w.nextAcceptance(a); err == nil {
+			result["queue"] = next
+		}
+	} else if w.Config.Preview.Refresh {
 		p, e := w.refresh(refreshArgs{})
 		if e != nil {
 			result["refresh_error"] = scrub([]byte(e.Error()))

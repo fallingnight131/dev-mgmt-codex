@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.1.5",
-  "description": "管理多仓库开发、会话轮换与记忆交接、运维启动、共享预览、验收及交付。",
+  "version": "0.2.0",
+  "description": "管理多仓库开发、会话轮换与记忆交接、运维方案、按需预览、多实例运行、排队验收及交付。",
   "extensions": {
     "com.openai": {
       "interface": {
@@ -11,10 +11,10 @@
         "brandColorDark": "#79A6FF",
         "composerIcon": "./skills/workspace/assets/icon.svg",
         "logo": "./skills/workspace/assets/logo.svg",
-        "shortDescription": "在一个工作区里组织多仓库开发、联合预览、验收与交付。",
+        "shortDescription": "在一个工作区里组织多仓库开发、并行预览、排队验收与交付。",
         "defaultPrompt": [
           "初始化当前工作区，先展示仓库和待接管任务。",
-          "查看各任务的进展和当前预览版本。",
+          "分别预览两个任务，先检查数据库、队列和登录入口是否冲突。",
           "安排标书导出验收并保留评分表效果图。"
         ]
       },

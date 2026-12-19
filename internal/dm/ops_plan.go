@@ -9,9 +9,13 @@ import (
 )
 
 type opsPlanArgs struct {
-	Profile string   `json:"profile"`
-	Stop    bool     `json:"stop"`
-	Restart []string `json:"restart"`
+	Request string      `json:"request_id,omitempty" yaml:"request_id,omitempty"`
+	Action  string      `json:"action,omitempty" yaml:"action,omitempty"`
+	Targets []runTarget `json:"targets,omitempty" yaml:"targets,omitempty"`
+	Choice  string      `json:"choice,omitempty" yaml:"choice,omitempty"`
+	Profile string      `json:"profile"`
+	Stop    bool        `json:"stop"`
+	Restart []string    `json:"restart"`
 }
 type buildOutput struct {
 	Path string `json:"path"`
@@ -27,26 +31,31 @@ type job struct {
 	Output   *buildOutput `json:"output,omitempty" yaml:"output,omitempty"`
 }
 type scope struct {
-	Args    opsPlanArgs    `json:"request" yaml:"request"`
-	Config  string         `json:"config"`
-	Version string         `json:"version"`
-	Current string         `json:"current"`
-	Jobs    map[string]job `json:"jobs"`
-	Order   []string       `json:"order"`
-	Prompts []string       `json:"confirm_hosts" yaml:"confirm_hosts"`
-	Shared  []string       `json:"shared"`
-	Blocked []string       `json:"blocked"`
-	Tasks   []string       `json:"tasks"`
+	Run     *instanceRun    `json:"run,omitempty" yaml:"run,omitempty"`
+	Units   []scope         `json:"instances,omitempty" yaml:"instances,omitempty"`
+	Issues  []resourceIssue `json:"issues,omitempty" yaml:"issues,omitempty"`
+	Args    opsPlanArgs     `json:"request" yaml:"request"`
+	Config  string          `json:"config"`
+	Version string          `json:"version"`
+	Current string          `json:"current"`
+	Jobs    map[string]job  `json:"jobs"`
+	Order   []string        `json:"order"`
+	Prompts []string        `json:"confirm_hosts" yaml:"confirm_hosts"`
+	Shared  []string        `json:"shared"`
+	Blocked []string        `json:"blocked"`
+	Tasks   []string        `json:"tasks"`
 }
 type deployment struct {
-	Planner string            `json:"planner"`
-	ID      string            `json:"id"`
-	State   string            `json:"state"`
-	Created string            `json:"created"`
-	Expires string            `json:"expires"`
-	Scope   scope             `json:"scope"`
-	Key     string            `json:"key"`
-	Results map[string]string `json:"results"`
+	CLI        string            `json:"cli,omitempty" yaml:"cli,omitempty"`
+	LeaseState string            `json:"lease_state,omitempty" yaml:"lease_state,omitempty"`
+	Planner    string            `json:"planner"`
+	ID         string            `json:"id"`
+	State      string            `json:"state"`
+	Created    string            `json:"created"`
+	Expires    string            `json:"expires"`
+	Scope      scope             `json:"scope"`
+	Key        string            `json:"key"`
+	Results    map[string]string `json:"results"`
 }
 
 func (d deployment) save(w *workspace) error {
@@ -73,6 +82,10 @@ func (w *workspace) serviceVersion(spec opsSpec, id string, v *version, jobs map
 	s := spec.Services[id]
 	refs := map[string]string{}
 	for _, repo := range s.Build {
+		if spec.Run != nil && spec.Run.Direct[repo] != "" {
+			refs[repo] = spec.Run.Direct[repo]
+			continue
+		}
 		sha := v.Heads[repo]
 		if !objectID(sha) {
 			return "", fmt.Errorf("仓库 %s 缺少候选版本", repo)
@@ -111,6 +124,9 @@ func (w *workspace) serviceVersion(spec opsSpec, id string, v *version, jobs map
 	for _, argv := range s.Actions {
 		scripts[argv[0]] = spec.Scripts[argv[0]]
 	}
+	if spec.Run != nil {
+		return fingerprint([]any{id, s, refs, deps, scripts, spec.Placements[id], spec.Run.Target.ID, spec.Run.Ports, spec.Hash}), nil
+	}
 	return fingerprint([]any{id, s, refs, deps, scripts, spec.Placements[id]}), nil
 }
 func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *version, error) {
@@ -122,25 +138,10 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 	if sc.Args.Restart == nil {
 		sc.Args.Restart = []string{}
 	}
-	p, e := w.preview()
+	sc.Run = spec.Run
+	v, e := w.selectVersion(in, spec, &sc)
 	if e != nil {
 		return sc, nil, e
-	}
-	if p.Current != nil {
-		sc.Current = p.Current.ID
-		if e = w.verifyVersion(p.Current); e != nil {
-			return sc, nil, e
-		}
-	}
-	v := p.Current
-	if !in.Stop && p.Candidate != nil {
-		v = p.Candidate
-	}
-	if v == nil {
-		return sc, nil, errors.New("先生成本轮预览")
-	}
-	if v.ID != "preview-"+fingerprint(v.Input)[:24] {
-		return sc, nil, errors.New("预览输入异常")
 	}
 	sc.Version = v.ID
 	for _, x := range v.Input.Tasks {
@@ -148,7 +149,7 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 	}
 	if frozen, e := w.frozen(); e != nil {
 		return sc, nil, e
-	} else if frozen {
+	} else if frozen && spec.Run == nil {
 		sc.Blocked = append(sc.Blocked, "FROZEN 批次正在验收")
 	}
 	for _, id := range in.Restart {
@@ -156,9 +157,12 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 			return sc, nil, errors.New("未知的重启服务")
 		}
 	}
-	var prior runtimeStatus
-	if e = optional(w.read(endpointsFile, &prior)); e != nil {
+	prior, e := w.liveRecord(spec.Run)
+	if e != nil {
 		return sc, nil, e
+	}
+	if spec.Run != nil {
+		sc.Current = prior.Version
 	}
 	for _, id := range spec.Order {
 		s, b := spec.Services[id], spec.Placements[id]
@@ -166,6 +170,15 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 		before, e := w.probe(spec, id)
 		if e != nil {
 			return sc, nil, fmt.Errorf("%s: %w", id, e)
+		}
+		if spec.Run != nil && b.Source == "workspace" && env.Kind == "local" && before.State == "absent" && !in.Stop && b.Port != 0 && !localPortAvailable(b.Port) {
+			sc.Blocked = append(sc.Blocked, id+" 声明的实例已离线，但端口仍被占用，请核实实际进程")
+		}
+		if spec.Run != nil && b.Source == "workspace" && before.State != "absent" {
+			rec := prior.Services[id]
+			if prior.Version == "" || !rec.Managed || rec.Resource != before.Resource || rec.Revision != before.Revision {
+				sc.Blocked = append(sc.Blocked, id+" 实例归属或实际版本发生变化，请先核对")
+			}
 		}
 		j := job{Host: b.Host, Address: env.Address, Before: before, Action: "reuse", Revision: before.Revision}
 		if s.Update == "reuse" {
@@ -237,6 +250,17 @@ func planOperations(w *workspace, in opsPlanArgs) (any, error) {
 	if e := w.runtimeOwner(); e != nil {
 		return nil, e
 	}
+	if in.Targets != nil || in.Action != "" || in.Choice != "" || in.Request != "" {
+		sc, e := w.planInstances(in)
+		if e != nil {
+			return nil, e
+		}
+		d := w.newDeployment(sc)
+		if len(sc.Blocked) > 0 {
+			d.State = "blocked"
+		}
+		return d, d.save(w)
+	}
 	spec, a, e := w.trusted(in.Profile)
 	if e != nil {
 		return nil, e
@@ -252,5 +276,5 @@ func planOperations(w *workspace, in opsPlanArgs) (any, error) {
 	return d, d.save(w)
 }
 func (w *workspace) newDeployment(sc scope) deployment {
-	return deployment{Planner: w.Actor, ID: "deploy-" + token()[:16], Created: now(), Expires: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339Nano), State: "planned", Scope: sc, Key: fingerprint(sc), Results: map[string]string{}}
+	return deployment{CLI: Version, Planner: w.Actor, ID: "deploy-" + token()[:16], Created: now(), Expires: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339Nano), State: "planned", Scope: sc, Key: fingerprint(sc), Results: map[string]string{}}
 }

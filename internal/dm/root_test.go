@@ -33,6 +33,7 @@ func TestUnbornSnapshotAndCommit(t *testing.T) {
 	must(t, os.MkdirAll(p, 0700))
 	gitTest(t, p, "init", "-q", "-b", "main")
 	s.setup(Object{"new": Object{"path": "repos/new"}})
+	useLegacySelection(s)
 	s.create("first", "new")
 	write(t, filepath.Join(s.tree("first", "new"), "welcome.txt"), "hello")
 	s.refresh()

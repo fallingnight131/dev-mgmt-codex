@@ -61,6 +61,7 @@ func TestPreviewSelectionProtection(t *testing.T) {
 func TestPreviewDependencyPropagation(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	s.create("1", "web")
 	s.create("2", "web")
 	w := s.workspace("ops")
@@ -147,6 +148,7 @@ func TestPreviewPreparationFailures(t *testing.T) {
 func TestPreviewConflictDependencies(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	w := s.workspace("ops")
 	s.create("1", "web")
 	s.create("2", "web")

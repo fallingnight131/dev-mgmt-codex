@@ -22,9 +22,10 @@ type target struct {
 	SHA  string `json:"sha"`
 }
 type composition struct {
-	Branch string            `json:"branch"`
-	Bases  map[string]target `json:"bases"`
-	Tasks  []inputTask       `json:"tasks"`
+	Volatile map[string]string `json:"volatile,omitempty" yaml:"volatile,omitempty"`
+	Branch   string            `json:"branch"`
+	Bases    map[string]target `json:"bases"`
+	Tasks    []inputTask       `json:"tasks"`
 }
 
 func (c composition) find(id string) (inputTask, bool) {
@@ -143,7 +144,7 @@ func (w *workspace) inputs(a refreshArgs, blocked map[string]string) (compositio
 	if e != nil {
 		return c, e
 	}
-	c = composition{branch, map[string]target{}, []inputTask{}}
+	c = composition{Branch: branch, Bases: map[string]target{}, Tasks: []inputTask{}}
 	for id := range a.Bases {
 		if _, ok := catalog.Repos[id]; !ok {
 			return c, errors.New("未知仓库基线")
@@ -428,6 +429,9 @@ func (w *workspace) refresh(a refreshArgs) (previewState, error) {
 		if e = w.read("state/previews/"+a.Version+".yaml", &saved); e != nil {
 			return s, e
 		}
+		if instanceVersion(saved) {
+			return s, errors.New("实例版本请通过 ops plan 的 saved 来源恢复")
+		}
 		if saved.ID != a.Version || saved.ID != "preview-"+fingerprint(saved.Input)[:24] {
 			return s, errors.New("预览版本记录不一致")
 		}
@@ -493,16 +497,7 @@ func (w *workspace) refresh(a refreshArgs) (previewState, error) {
 			return s, e
 		}
 		if a.Prepare || len(live.Services) > 0 {
-			for _, id := range keys(v.Heads) {
-				_, g, err := w.repo(id)
-				if err != nil {
-					return s, err
-				}
-				if _, err = g.run("update-ref", "refs/dev-mgmt/previews/"+v.ID, v.Heads[id]); err != nil {
-					return s, err
-				}
-			}
-			if e = w.save("state/previews/"+v.ID+".yaml", v); e != nil {
+			if e = w.retainPreview(v); e != nil {
 				return s, e
 			}
 			s.Candidate = &v

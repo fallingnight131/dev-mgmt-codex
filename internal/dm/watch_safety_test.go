@@ -26,6 +26,7 @@ func TestWatcherForcedTermination(t *testing.T) {
 	}
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	s.create("1", "web")
 	task := s.tree("1", "web")
 	p := filepath.Join(task, "main.txt")

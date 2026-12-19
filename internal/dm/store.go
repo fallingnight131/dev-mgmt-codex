@@ -315,8 +315,8 @@ func (w *workspace) readConfig() error {
 	if err := w.read("workspace.yaml", &c); err != nil {
 		return err
 	}
-	if c.Version != 1 || c.Acceptance.Max != 1 || !c.Acceptance.Freeze || c.Acceptance.Environment != "preview" {
-		return errors.New("需要 v1 配置及单批次冻结的共享预览环境")
+	if c.Version != 1 || c.Acceptance.Max != 1 || !c.Acceptance.Freeze || (c.Acceptance.Environment != "preview" && c.Acceptance.Environment != "instance") {
+		return errors.New("需要 v1 配置、单批次冻结及 instance 或 preview 验收环境")
 	}
 	if (c.Git.Sync != "rebase" && c.Git.Sync != "merge") || !strings.Contains(c.Git.Template, "{alias}") || c.Artifacts.Retention.Count < 0 {
 		return errors.New("同步策略、个人主干模板或成果保留数量无效")

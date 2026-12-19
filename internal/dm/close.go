@@ -159,6 +159,9 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 			p.Blocked = append(p.Blocked, "尚有验收请求 "+q.Request.ID)
 		}
 	}
+	if err := w.checkInstanceTask(t.ID, ""); err != nil {
+		p.Blocked = append(p.Blocked, err.Error())
+	}
 	v, e := w.preview()
 	if e != nil {
 		return p, e

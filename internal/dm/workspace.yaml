@@ -27,7 +27,7 @@ session_rotation:
   review: {mode: manual}
   troubleshooting: {mode: manual}
 preview:
-  auto_include_new_tasks: true
+  auto_include_new_tasks: false
   auto_refresh: true
   watch_user_saves: true
   include_uncommitted: true
@@ -40,7 +40,7 @@ conflict:
 acceptance:
   decision: auto
   grouping: auto
-  environment: preview
+  environment: instance
   max_concurrency: 1
   freeze_version: true
 artifacts:

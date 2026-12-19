@@ -10,6 +10,7 @@ import (
 func TestSaveWatcher(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	useLegacySelection(s)
 	s.create("1", "web")
 	dev := filepath.Join(s.tree("1", "web"), "main.txt")
 	write(t, dev, "v1")

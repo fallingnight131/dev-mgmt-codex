@@ -575,12 +575,22 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 
 func status(w *workspace, _ empty) (any, error) {
 	result := Object{"root": w.Root, "session": w.Actor}
-	for field, file := range map[string]string{"sessions": sessionsFile, "preview": "state/preview.yaml", "acceptance": "state/acceptance.yaml", "initialization": journalFile, "selection": "operations/preview.yaml", "endpoints": "state/operations/endpoints.yaml"} {
+	for field, file := range map[string]string{"sessions": sessionsFile, "preview": "state/preview.yaml", "acceptance": "state/acceptance.yaml", "initialization": journalFile, "selection": "operations/preview.yaml", "endpoints": endpointsFile, "instances": instancesFile} {
 		var obj Object
 		if err := optional(w.read(file, &obj)); err != nil {
 			return nil, err
 		}
 		result[field] = obj
+	}
+	if entries, err := w.pendingInstances(); err != nil {
+		result["recovery_error"] = err.Error()
+	} else {
+		result["pending_operations"] = keys(entries)
+	}
+	if a, err := w.acceptance(); err == nil && len(a.Queue) > 0 {
+		if next, err := w.nextAcceptance(a); err == nil {
+			result["acceptance_queue"] = next
+		}
 	}
 	c, err := w.catalog()
 	if err != nil {

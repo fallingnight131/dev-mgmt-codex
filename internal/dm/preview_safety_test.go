@@ -11,6 +11,7 @@ import (
 func TestPreviewRollback(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "api", "web")
+	useLegacySelection(s)
 	w := s.workspace("ops")
 	s.refresh()
 	first, e := w.preview()
