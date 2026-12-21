@@ -101,6 +101,21 @@ func TestRotationInvalidRecords(t *testing.T) {
 	wantError(t, e, "")
 }
 
+func TestRotationHandoverNeverOverwrites(t *testing.T) {
+	s := lab(t)
+	first, next, dst := s.file(".handover-first"), s.file(".handover-next"), s.file("0001.md")
+	write(t, first, "published")
+	write(t, next, "concurrent")
+	must(t, publishHandover(first, dst))
+	if exists(first) {
+		// A mount using the link fallback still has the staging name.
+		must(t, os.Remove(first))
+	}
+	if err := publishHandover(next, dst); err == nil || content(t, dst) != "published" || content(t, next) != "concurrent" {
+		t.Fatal("handover publication replaced an existing file")
+	}
+}
+
 func TestRotationHandoverFiles(t *testing.T) {
 	s := lab(t)
 	setupRepos(s)

@@ -11,17 +11,46 @@ type rotationPolicy struct {
 	Evaluate  int    `json:"evaluate_after_turns" yaml:"evaluate_after_turns"`
 	Recommend int    `json:"recommend_after_turns" yaml:"recommend_after_turns"`
 }
+
+type rotationThreshold struct {
+	Evaluate  int `json:"evaluate"`
+	Recommend int `json:"recommend"`
+}
+
+type rotationMetrics struct {
+	Compactions rotationThreshold `json:"compactions"`
+	Tools       rotationThreshold `json:"tools"`
+	Characters  rotationThreshold `json:"output_chars" yaml:"output_chars"`
+	Images      rotationThreshold `json:"images"`
+}
+
+type rotationTrigger struct {
+	Metric string `json:"metric"`
+	Value  int    `json:"value"`
+	rotationThreshold
+}
+
+func (m rotationMetrics) measurements(u rotationUsage) []rotationTrigger {
+	return []rotationTrigger{
+		{"compactions", u.Compactions, m.Compactions},
+		{"tools", u.Tools, m.Tools},
+		{"output_chars", u.Characters, m.Characters},
+		{"images", u.Images, m.Images},
+	}
+}
+
 type rotationConfig struct {
-	Enabled         bool           `json:"enabled"`
-	Confirm         bool           `yaml:"require_confirmation" json:"require_confirmation"`
-	Archive         bool           `yaml:"archive_after_handoff" json:"archive_after_handoff"`
-	Cooldown        int            `yaml:"reminder_cooldown_turns" json:"reminder_cooldown_turns"`
-	Primary         rotationPolicy `json:"primary"`
-	Operations      rotationPolicy `json:"operations"`
-	Development     rotationPolicy `json:"development"`
-	Research        rotationPolicy `json:"research"`
-	Review          rotationPolicy `json:"review"`
-	Troubleshooting rotationPolicy `json:"troubleshooting"`
+	Enabled         bool            `json:"enabled"`
+	Confirm         bool            `yaml:"require_confirmation" json:"require_confirmation"`
+	Archive         bool            `yaml:"archive_after_handoff" json:"archive_after_handoff"`
+	Cooldown        int             `yaml:"reminder_cooldown_turns" json:"reminder_cooldown_turns"`
+	Metrics         rotationMetrics `json:"metrics"`
+	Primary         rotationPolicy  `json:"primary"`
+	Operations      rotationPolicy  `json:"operations"`
+	Development     rotationPolicy  `json:"development"`
+	Research        rotationPolicy  `json:"research"`
+	Review          rotationPolicy  `json:"review"`
+	Troubleshooting rotationPolicy  `json:"troubleshooting"`
 }
 
 func (c rotationConfig) policies() map[string]rotationPolicy {
@@ -30,6 +59,11 @@ func (c rotationConfig) policies() map[string]rotationPolicy {
 func (c rotationConfig) validate() error {
 	if !c.Confirm || c.Cooldown < 1 || c.Cooldown > 1000000 {
 		return errors.New("轮换需要用户确认，提醒间隔应为 1 到 1000000 轮")
+	}
+	for _, m := range c.Metrics.measurements(rotationUsage{}) {
+		if m.Evaluate < 0 || m.Recommend < m.Evaluate || (m.Evaluate == 0 && m.Recommend != 0) {
+			return errors.New("轮换指标 " + m.Metric + " 的评估线须为正数且不高于建议线，或两者均为 0 以停用")
+		}
 	}
 	for _, p := range c.policies() {
 		if p.Mode == "manual" {
@@ -141,6 +175,7 @@ func (u *rotationUsage) observe(a rotationCheck) error {
 func (c rotationConfig) advice(s session, u rotationUsage, a rotationCheck, busy string) Object {
 	p := c.policies()[s.Role]
 	level, reason := "none", "below_threshold"
+	triggers := []rotationTrigger{}
 	switch {
 	case a.Manual:
 		level, reason = "recommend", "requested"
@@ -150,19 +185,37 @@ func (c rotationConfig) advice(s session, u rotationUsage, a rotationCheck, busy
 		reason = u.Wait
 	case u.Wait == "due":
 		level, reason = "recommend", "deferred_reminder"
-	case u.Turns >= p.Recommend:
-		level, reason = "strong", "turns"
-	case len(a.Signals) > 0:
-		level, reason = "recommend", a.Signals[0]
-	case u.Turns >= p.Evaluate:
-		level, reason = "evaluate", "turns"
-		if p.Mode == "proactive" && a.Milestone != "" {
-			level = "recommend"
+	default:
+		// Keep each observation independent. A short, tool-heavy conversation
+		// can reach a limit before its role's turn threshold.
+		turns := rotationTrigger{"turns", u.Turns, rotationThreshold{p.Evaluate, p.Recommend}}
+		high := ""
+		for _, m := range append([]rotationTrigger{turns}, c.Metrics.measurements(u)...) {
+			if m.Evaluate == 0 || m.Value < m.Evaluate {
+				continue
+			}
+			triggers = append(triggers, m)
+			if m.Value >= m.Recommend && high == "" {
+				high = m.Metric
+			}
+		}
+		switch {
+		case high != "":
+			level, reason = "strong", high
+		case len(a.Signals) > 0:
+			level, reason = "recommend", a.Signals[0]
+		case len(triggers) >= 2:
+			level, reason = "recommend", "multiple_metrics"
+		case len(triggers) == 1:
+			level, reason = "evaluate", triggers[0].Metric
+			if p.Mode == "proactive" && a.Milestone != "" {
+				level = "recommend"
+			}
 		}
 	}
 	prompt := level == "recommend" || level == "strong"
 	return Object{"session": s.ID, "role": s.Role, "usage": u, "estimated": !u.Complete, "policy": p, "level": level, "reason": reason,
-		"prompt": prompt && busy == "", "blocked_by": busy, "cooldown_turns": c.Cooldown, "suggest_archive": c.Archive}
+		"triggers": triggers, "prompt": prompt && busy == "", "blocked_by": busy, "cooldown_turns": c.Cooldown, "suggest_archive": c.Archive}
 }
 
 func (w *workspace) managedSession(id string) (session, error) {
@@ -218,13 +271,19 @@ func checkRotation(w *workspace, a rotationCheck) (any, error) {
 	if b.involves(s.ID) {
 		busy = "rotation"
 	}
+	advice := w.rotationAdvice(s, u, a, busy)
+	advice["metrics"] = w.Config.Rotation.Metrics
+	return advice, nil
+}
+
+func (w *workspace) rotationAdvice(s session, u rotationUsage, a rotationCheck, busy string) Object {
 	advice := w.Config.Rotation.advice(s, u, a, busy)
 	if advice["prompt"] == true {
 		if err := w.promptSafety(s); err != nil {
 			advice["blocked_by"], advice["prompt"] = err.Error(), false
 		}
 	}
-	return advice, nil
+	return advice
 }
 
 type rotationDefer struct {

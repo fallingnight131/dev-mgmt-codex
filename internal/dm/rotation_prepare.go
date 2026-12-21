@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 type handoverNote struct {
@@ -102,7 +103,18 @@ func (w *workspace) writeHandover(r *rotation, n handoverNote, scene rotationSce
 	if e = errors.Join(e, file.Close()); e != nil {
 		return e
 	}
-	return renameNew(file.Name(), path)
+	return publishHandover(file.Name(), path)
+}
+
+func publishHandover(tmp, path string) error {
+	err := renameNew(tmp, path)
+	// Some WSL mounts reject RENAME_NOREPLACE. A hard link to the synced
+	// sibling also publishes atomically and can never replace an existing
+	// note. The caller removes the temporary name in either case.
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, errors.ErrUnsupported) {
+		return os.Link(tmp, path)
+	}
+	return err
 }
 
 func prepareRotation(w *workspace, a prepareArgs) (any, error) {

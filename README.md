@@ -6,7 +6,7 @@
 
 把下面这句话发给 Agent 即可发起安装。
 
-> 请阅读 https://github.com/fallingnight131/dev-mgmt-codex 的 INSTALL.md，为当前用户安装并验证开发管理插件。仅安装，暂不初始化项目。
+> 请阅读 https://github.com/fallingnight131/dev-mgmt-codex 的 INSTALL.md，为当前用户安装或升级开发管理插件。验证安装，告诉我哪些 Hooks 还需要审核。暂不初始化项目。
 
 [下载正式发行包](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) · [安装、升级与卸载](INSTALL.md)
 
@@ -22,9 +22,9 @@ codex plugin add dev-mgmt@dev-mgmt-codex --json
 codex plugin list --marketplace dev-mgmt-codex --json
 ```
 
-在安装回执的 `installedPath` 下执行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。刷新后检查 `dev-mgmt:workspace`。安装不会初始化项目，也无需创建或改写 `~/.agents/`。插件的安装缓存由 Codex 管理。
+首次安装、重装及升级后，从安装回执的 `installedPath` 调用 `bin/dev-mgmt doctor hooks`，Windows 使用 `bin/dev-mgmt.exe doctor hooks`。核对版本、`dev-mgmt:workspace` 和 `data.hooks`，将审核结果告诉用户。旧版仅支持 `doctor` 时按[安装后的检查](INSTALL.md#审核可选的会话钩子)核实。安装不会初始化项目，也无需创建或改写 `~/.agents/`。插件缓存由 Codex 管理。
 
-想让 Codex 在收到「启动」时先提示交给运维，并自动累计完成轮次、提醒查图和暂存遗漏的图片，请在桌面端「设置 → Hooks」或输入框的钩子审核入口审核本插件的三个钩子。CLI 可用 `/hooks`。未信任时仍可主动使用技能和 CLI。[安装后的检查](INSTALL.md#审核可选的会话钩子)
+**新装或更新时可能需要审核 Hooks。** 对待审核的项目，在 Codex「设置 → Hooks」或 CLI 的 `/hooks` 核对 `dev-mgmt@dev-mgmt-codex` 的来源和命令，自行决定是否信任。未信任的钩子不会执行，对应的运维与轮换提醒、轮次和压缩统计或图册收件会受影响。技能和 CLI 仍可手动使用。已信任的项无需重复操作，主动禁用的项保持禁用。
 
 [接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
@@ -114,9 +114,20 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 ### 会话轮换
 
-主工作和运维默认在 100 轮开始评估、200 轮强烈建议。开发和调研为 150 和 300 轮。独立审查和故障排查默认手动，临时子 Agent 不轮换。可在 `.dev-mgmt/workspace.yaml` 的 `session_rotation` 调整策略。旧项目缺少这些字段时沿用默认值，无需重新初始化。
+Codex 自行压缩上下文，插件在安全节点建议换到新会话。独立审查和故障排查默认手动，临时子 Agent 不轮换。其余角色使用下表。可在 `.dev-mgmt/workspace.yaml` 的 `session_rotation` 调整轮数，在其 `metrics` 下调整其他指标。已有项目缺少字段时沿用默认值，无需重新初始化。
 
-- 主会话汇总或阶段工作结束时结合轮数、卡顿反馈、历史规模与工作质量评估。阈值只用于建议。遇到构建、部署、Git 操作、验收冻结或冲突时先处理现场。可选择下一阶段提醒、默认再用 50 轮后提醒、当前会话静默或手动轮换。
+| 累计指标 | 开始评估 | 强烈建议 |
+| --- | ---: | ---: |
+| 主工作、运维完成轮数 | 100 | 200 |
+| 开发、调研完成轮数 | 150 | 300 |
+| 自动压缩次数 | 3 | 6 |
+| 工具调用次数 | 500 | 1,000 |
+| 输出字符数 | 100,000 | 200,000 |
+| 图片和图形代码块数量 | 40 | 80 |
+
+- 任一项到评估线就检查，两项到评估线就建议，任一项到高线就强烈建议。主工作与运维在明确的阶段节点达到一项评估线也可建议。用户反馈会话卡顿、历史过长或反复遗忘时可提前建议。例如调研仅 20 轮，已观察到 3 次自动压缩和 40 张图，也会建议轮换。
+- `Stop` 统计完成轮数和可见的最后答复，`PostCompact` 对同轮自动压缩只计一次。工具调用和缺失明细由 Agent 按权限增量补录，历史可能不完整。轮换依据见 `rotation check` 的 `triggers`。
+- 遇到构建、部署、Git 操作、验收冻结或冲突时先处理现场。建议只在安全节点弹出，始终由用户确认。可选择下一阶段提醒、默认再用 50 轮后提醒、当前会话静默或手动轮换。
 - 原会话复核长期记忆，写入独立的交接文档，停止业务写入。新会话使用同一项目、原职责和原有工作树，核对最后轮次、分支、未提交改动及服务现场。确认接管后才能归档旧会话。操作授权不继承。
 - 原会话失联时按可读历史和实际工作状态重建交接。若无法读取历史，保留原会话并标明缺失项。中断后以 `rotation show` 核对阶段，切换前可取消，写入权切换中断用 `rotation recover` 续办，归档失败仅补办归档。
 
@@ -237,7 +248,7 @@ go test ./internal/dm -count=1 -timeout=30m -run 'ProcessExit|ForcedTermination|
 go test ./cmd/release -run '^TestActualCodex$' -count=1 -v
 ```
 
-测试使用隔离的用户目录和 `CODEX_HOME`，覆盖全新安装、已有个人市场和自定义目录，检查本地市场登记、重复安装、启用、缓存、图标、Skill、三个待审核的插件钩子、身份库、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
+测试使用隔离的用户目录和 `CODEX_HOME`，覆盖全新安装、已有个人市场、旧版迁移和自定义目录，检查本地市场登记、重复安装、启用、缓存、图标、Skill、三个待审核的插件钩子和审核提醒、身份库、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
 
 发布新版本时同步更新 CLI、插件清单和安装指南。用通过验证的提交创建版本标签，将六个 ZIP 和 `SHA256SUMS` 作为同一 GitHub Release 的附件。
 

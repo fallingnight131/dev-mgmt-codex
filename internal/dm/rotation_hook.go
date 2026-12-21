@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // Never follow transcript_path or persist entire replies or prompts. Only
@@ -99,6 +100,14 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 		return hint
 	}
 	hint = strings.TrimSpace(hint + w.pictureHint(a))
+	images := 0
+	if a.Event == "Stop" && (w.Config.Figures.Capture || w.Config.Rotation.Enabled) {
+		pictures := replyPictures(a.Reply)
+		images = len(pictures)
+		if len(pictures) > 0 && w.Config.Figures.Capture && w.guardRotation("figure collect") == nil {
+			_, _ = w.capturePictures(historyInput{Session: w.Actor, Turn: a.Turn, At: now(), cwd: a.Cwd}, pictures)
+		}
+	}
 	if !w.Config.Rotation.Enabled {
 		return hint
 	}
@@ -109,8 +118,16 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 	u := all[self.ID]
 	if a.Event == "UserPromptSubmit" {
 		advice := w.Config.Rotation.advice(self, u, rotationCheck{}, "")
-		if !b.involves(self.ID) && advice["level"] != "none" {
-			hint += " 当前会话已到轮换评估节点。按 dev-mgmt:workspace 的 rotation check 在安全节点核对，只有 prompt 为 true 时才建议轮换，未经用户确认不执行。"
+		if b.involves(self.ID) {
+			return hint
+		}
+		assess := advice["level"] != "none"
+		feedback := (assess || advice["reason"] == "below_threshold") && mentionsSessionDifficulty(a.Prompt)
+		if feedback {
+			hint += " 核实用户是否在反馈本会话卡顿、历史过长或反复遗忘。仅在属实时向 signals 提交 latency、large_history 或 quality。"
+		}
+		if assess || feedback {
+			hint += " 按 dev-mgmt:workspace 的 rotation check 在安全节点核对 triggers，只有 prompt 为 true 时才建议轮换，未经用户确认不执行。"
 		}
 		return strings.TrimSpace(hint)
 	}
@@ -119,7 +136,10 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 	}
 	switch a.Event {
 	case "Stop":
-		if u.observe(rotationCheck{After: u.Last, Turns: []turnSample{{ID: a.Turn}}}) != nil || u.Turns == all[self.ID].Turns {
+		sample := turnSample{ID: a.Turn, Characters: utf8.RuneCountInString(a.Reply), Images: images}
+		key := digest([]byte(a.Turn))
+		before := u.Seen[key]
+		if u.observe(rotationCheck{After: u.Last, Turns: []turnSample{sample}}) != nil || u.Seen[key] == before {
 			return ""
 		}
 	case "PostCompact":
@@ -143,4 +163,16 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 	// A delayed/failed write can be backfilled with rotation check.
 	_ = w.save(usageFile, all)
 	return ""
+}
+
+// The prompt can be quoting another user or describing application latency.
+// Ask the agent to verify the meaning. Never store or act on a match.
+func mentionsSessionDifficulty(prompt string) bool {
+	prompt = strings.ToLower(prompt)
+	for _, phrase := range []string{"会话太卡", "会话很卡", "会话卡顿", "对话太卡", "聊天太卡", "会话加载慢", "历史太长", "历史过长", "会话太长", "你又忘", "反复遗忘", "又搞混", "chat is slow", "conversation is lagging", "you keep forgetting"} {
+		if strings.Contains(prompt, phrase) {
+			return true
+		}
+	}
+	return false
 }

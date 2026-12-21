@@ -134,10 +134,11 @@ func (w *workspace) rotationStatus(out Object) error {
 			} else if a, ok := out["acceptance"].(Object); ok && a["active"] != nil {
 				blocked = "acceptance"
 			}
-			suggestions = append(suggestions, w.Config.Rotation.advice(x, u[x.ID], rotationCheck{}, blocked))
+			suggestions = append(suggestions, w.rotationAdvice(x, u[x.ID], rotationCheck{}, blocked))
 		}
 	}
-	out["rotation"] = Object{"pending": pending, "sessions": suggestions, "recoverable_primary": interrupted}
+	out["rotation"] = Object{"pending": pending, "sessions": suggestions, "recoverable_primary": interrupted,
+		"enabled": w.Config.Rotation.Enabled, "metrics": w.Config.Rotation.Metrics}
 	out["operations_route"] = b.opsRoute(s, w.Actor)
 	return nil
 }

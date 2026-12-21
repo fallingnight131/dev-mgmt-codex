@@ -13,6 +13,15 @@
 | 独立审查 review | manual | 手动 | 手动 | 审查版本、问题、修复进度、待复审项 |
 | 独立排查 troubleshooting | manual | 手动 | 手动 | 现象、复现、脱敏证据、已排除原因和待验证假设 |
 
+除各角色的完成轮数外，主动型和按需型会话共用四项累计指标。Codex 自行决定何时压缩上下文。插件观察已发生的自动压缩，不要求 Codex 压缩或清空历史。
+
+| 指标 | 评估线 | 强烈建议线 | 可核实的来源 |
+| --- | ---: | ---: | --- |
+| `compactions` | 3 | 6 | `PostCompact` 的自动压缩事件，每轮最多自动记一次。可按已核实的多次自动压缩补足，排除手动压缩 |
+| `tools` | 500 | 1,000 | Agent 核实的工具调用次数。按轮补录，不额外注册逐次工具钩子 |
+| `output_chars` | 100,000 | 200,000 | `Stop` 收到的最后答复的 Unicode 字符数。可补足同轮其他可核实的输出，不把字节数或 Token 数当字符数 |
+| `images` | 40 | 80 | 最后答复中的 Markdown 图片、Mermaid 和 SVG 图形代码块出现次数。按权限补足其他已核实的图像，图册中的去重数量另算 |
+
 这些是可调的试用阈值。旧项目无需重新初始化。可在 `.dev-mgmt/workspace.yaml` 中覆盖部分字段，以下为完整默认值。
 
 ```yaml
@@ -21,6 +30,11 @@ session_rotation:
   require_confirmation: true
   archive_after_handoff: true
   reminder_cooldown_turns: 50
+  metrics:
+    compactions: {evaluate: 3, recommend: 6}
+    tools: {evaluate: 500, recommend: 1000}
+    output_chars: {evaluate: 100000, recommend: 200000}
+    images: {evaluate: 40, recommend: 80}
   primary: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
   operations: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
   development: {mode: adaptive, evaluate_after_turns: 150, recommend_after_turns: 300}
@@ -29,21 +43,21 @@ session_rotation:
   troubleshooting: {mode: manual}
 ```
 
-`enabled: false` 关闭轮换主动提示及轮次统计，图册收件由 `figures.capture_inline` 单独控制，仍可手动请求。轮换始终需要确认。`archive_after_handoff: false` 强制保留原会话，设为 true 也只有在用户批准本次归档后才能归档。
+`metrics` 中每项的 `evaluate` 应为正数，`recommend` 不低于它。两项均设为 0 可让该指标不参与判断，已有计数保留。未设置的字段各自继承默认值。手动型不参与主动提醒。`enabled: false` 关闭轮换主动提示和钩子的自动计数，仍可手动请求。图册收件由 `figures.capture_inline` 单独控制。轮换始终需要确认。`archive_after_handoff: false` 强制保留原会话，设为 true 也只有在用户批准本次归档后才能归档。
 
 ### 增量统计与提醒
 
-1. 每次开始工作读 `status.rotation`，主会话汇总时检查各正式会话。开发阶段交付、运维部署或验收批次结束、调研得出阶段结论时复查。使用当前会话真实 ID 运行 `rotation check`，默认检查自身。主会话可另传 `session` 指定已绑定的目标。`manual: true` 用于明确的轮换请求。
-2. 一次用户交互和完成回复算一轮。经用户审核后，插件的 `Stop` 钩子记录已结束的轮次，`PostCompact` 记录能观察到的自动压缩，同轮重复通知只记一次。`UserPromptSubmit` 在下一轮补充运维、图册或轮换检查提示。钩子不读取对话文件、不保留提示词或整段答复，不发送消息、不执行服务操作、不批准轮换。允许自动收件时，`Stop` 会尝试在本机暂存可核实的绘图代码块和工作区图片。
-3. 无钩子、旧历史、漏记或需要补足工具统计时，按权限使用 `read_thread` 读取元数据和必要分页。只统计已完成的用户轮次，排除进行中、中断、子 Agent 和同轮工具调用。遇旧游标即停。将新轮次按时间从早到晚分批送入 `rotation check`，每批最多 128 条。`after` 必须等于最新 `usage.last_turn`，首次为空。补充已知游标之前的旧页时附 `backfill: true` 保持当前游标。重叠页面以相同轮次 ID 去重，明细取该轮可核实的累计最大值。只有完整核实历史后才传 `complete: true`。发生游标冲突时重读，不覆盖并发写入。
+1. 每次开始工作读 `status.rotation`，主会话汇总时检查各正式会话。通过 `metrics` 和各会话的 `policy` 核实生效的阈值，`enabled: false` 时不主动发起评估或补录。开发阶段交付、运维部署或验收批次结束、调研得出阶段结论时复查。使用当前会话真实 ID 运行 `rotation check`，默认检查自身。主会话可另传 `session` 指定已绑定的目标。`manual: true` 用于明确的轮换请求。
+2. 一次用户交互和完成回复算一轮。已信任的 `Stop` 和 `PostCompact` 在已接管项目的绑定会话中按上表记数。`UserPromptSubmit` 在下一轮提示 Agent 核对。钩子不读取对话文件，不保留提示词或整段答复，不发送消息、不执行服务操作、不批准轮换。图册收件开启时，`Stop` 会另行尝试暂存符合条件的图片和绘图代码。自动记录缺失时可用安装副本的 `doctor hooks` 排查，未信任不阻止手动核查。
+3. 阶段结束或遇到工具调用密集的短会话时，即使未达轮数门槛，也按权限核实最近已完成的轮次。无钩子、旧历史或漏记时同样处理。优先用 `read_thread` 的元数据和必要分页。排除进行中、中断、子 Agent 的轮次。同轮工具调用计入 `tools`，不增加轮数。不要为估算而读取整个聊天文件。将新轮次按时间从早到晚分批送入 `rotation check`，每批最多 128 条。`after` 必须等于最新 `usage.last_turn`，首次为空。补足已记录的末轮或旧页时附 `backfill: true` 保持当前游标。相同轮次 ID 只计一轮，明细逐项取该轮可核实的累计最大值，不能只交增量或把整段历史总数填到某一轮。只有完整核实历史后才传 `complete: true`。发生游标冲突时重读，不覆盖并发写入。
 
 ```json
 {"session":"ops-session","after":"turn-23","turns":[{"id":"turn-24","tools":7,"output_chars":8300,"images":1,"compactions":1}],"milestone":"deployment-24"}
 ```
 
-4. `estimated: true` 表示轮数不完整。工具、字符、图片和压缩数据仅作辅助，未观测的指标说明未知。可用创建时间辅助判断，不能仅凭天数触发。用户反馈加载慢、历史规模过大、反复遗忘或混淆决策时，分别传 `signals` 中的 `latency`、`large_history`、`quality`。写代码、执行 Git、构建、部署、回滚、验收、冲突恢复或深入讨论尚未结束时，传 `busy` 说明原因，待安全节点重查。CLI 会核对已登记的占用，外部进程和对话状态由 Agent 补查。
-5. `none` 继续工作。`evaluate` 结合工作质量和历史负担判断，通常不打断。主动型在评估线后遇到明确的阶段节点可建议，按需型结合信号判断。`recommend` 或 `strong` 且 `prompt: true` 才提示用户，`blocked_by` 非空先处理占用。达到阈值不得强制切换。
-6. 弹框给出已知轮数、估算说明、原因、继承资源和实际操作范围。依次列「立即轮换，接管成功后按授权归档旧会话」「下一阶段结束后再提醒」「再使用配置的轮数后提醒」「本会话不再主动提醒」。允许保留旧会话。若已明确批准全部相关操作，直接落实该范围。未答复、取消或超时不等于同意。
+4. `estimated: true` 表示轮数不完整。即便轮数完整，其他指标也可能只观测到部分，缺失数据不当作实测的零。不能仅按天数判断。确认用户在反馈本会话的加载慢、历史过大、反复遗忘或混淆决策时，分别传 `signals` 中的 `latency`、`large_history`、`quality`。排除引用示例、业务页面慢等无关情况。现场正写代码、执行 Git、构建、部署、回滚、验收、冲突恢复或深入讨论时，传 `busy` 说明原因。CLI 会检查登记的占用，外部进程和对话状态由 Agent 补查。待安全节点重查，重新传入仍然适用的反馈。
+5. `none` 继续工作。任一指标含轮数到达评估线，进入 `evaluate`，通常不打断。两项到评估线、主动型在阶段节点到一项评估线、或用户反馈属实，即为 `recommend`。任一项到达强烈建议线即为 `strong`。例如仅 12 轮但已核实 3 次自动压缩和 500 次工具调用，会得到 `reason: "multiple_metrics"`。已推迟、静默或设为手动时遵循用户选择。`recommend` 或 `strong` 且 `prompt: true` 才提示用户，`blocked_by` 非空先处理占用。
+6. 按 `reason` 和 `triggers` 的 `metric`、`value`、`evaluate`、`recommend` 说明触发原因、实测值和门槛。弹框给出已知轮数、估算说明、继承资源和实际操作范围。依次列「立即轮换，接管成功后按授权归档旧会话」「下一阶段结束后再提醒」「再使用配置的轮数后提醒」「本会话不再主动提醒」。允许保留旧会话。若已明确批准全部相关操作，直接落实该范围。未答复、取消或超时不等于同意。
 7. 推迟时用 `rotation defer`，`revision` 来自 `usage.revision`。`stage` 等下一个不同的 `milestone`，`later` 默认 50 轮，`mute` 仅对该会话静默，`reset` 清除静默与推迟。手动请求始终可以重新检查。
 
 ```json

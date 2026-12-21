@@ -27,6 +27,11 @@ func samples(start, n int) []turnSample {
 func TestRotationPolicy(t *testing.T) {
 	s := lab(t)
 	setupRepos(s)
+	// These synthetic turns each include an image and two tool calls.
+	// Isolate the existing turn-only policy, including its defer behaviour.
+	file := s.file(meta + "/workspace.yaml")
+	config := strings.Replace(content(t, file), "images: {evaluate: 40, recommend: 80}", "images: {evaluate: 0, recommend: 0}", 1)
+	write(t, file, strings.Replace(config, "tools: {evaluate: 500, recommend: 1000}", "tools: {evaluate: 0, recommend: 0}", 1))
 	for _, role := range []string{"research", "review", "troubleshooting"} {
 		testSession(s, role, role)
 	}
@@ -98,18 +103,115 @@ func TestRotationConfiguration(t *testing.T) {
 	old := strings.Split(original, "session_rotation:")[0] + "preview:" + strings.SplitN(original, "preview:", 2)[1]
 	write(t, configFile, old)
 	c := s.workspace("lead").Config.Rotation
-	if c.Cooldown != 50 || c.Primary.Evaluate != 100 || c.Research.Recommend != 300 || content(t, configFile) != old {
+	if c.Cooldown != 50 || c.Primary.Evaluate != 100 || c.Research.Recommend != 300 || c.Metrics.Compactions.Recommend != 6 || content(t, configFile) != old {
 		t.Fatal(c)
 	}
+	write(t, configFile, old+"\nsession_rotation:\n  metrics:\n    compactions: {evaluate: 1}\n    output_chars: {evaluate: 0, recommend: 0}\n")
+	x := s.ok("lead", "rotation check", Object{"turns": []turnSample{{ID: "one", Compactions: 1, Characters: 400000}}})
+	assertField(t, x, "level", "evaluate")
+	assertField(t, x, "reason", "compactions")
+	hit := x["triggers"].([]any)[0].(Object)
+	assertField(t, hit, "evaluate", float64(1))
+	assertField(t, hit, "recommend", float64(6))
+	assertField(t, x["metrics"].(Object)["output_chars"].(Object), "evaluate", float64(0))
+	report := s.ok("lead", "status", nil)["rotation"].(Object)
+	assertField(t, report, "enabled", true)
+	assertField(t, report["metrics"].(Object)["compactions"].(Object), "evaluate", float64(1))
 	write(t, configFile, old+"\nsession_rotation:\n  enabled: false\n  primary: {recommend_after_turns: 180}\n")
-	x := s.ok("lead", "rotation check", Object{"signals": []string{"quality"}})
+	x = s.ok("lead", "rotation check", Object{"signals": []string{"quality"}})
 	assertField(t, x, "reason", "manual_only")
 	assertField(t, x["policy"].(Object), "evaluate_after_turns", float64(100))
 	assertField(t, x["policy"].(Object), "recommend_after_turns", float64(180))
-	for _, bad := range []string{"require_confirmation: false", "reminder_cooldown_turns: 0", "operations: {mode: unknown}", "review: {mode: adaptive}", "primary: {recommend_after_turns: 80}"} {
+	for _, bad := range []string{"require_confirmation: false", "reminder_cooldown_turns: 0", "operations: {mode: unknown}", "review: {mode: adaptive}", "primary: {recommend_after_turns: 80}",
+		"metrics: {images: {evaluate: -1}}", "metrics: {compactions: {recommend: 2}}", "metrics: {tools: {evaluate: 0}}"} {
 		write(t, configFile, old+"\nsession_rotation:\n  "+bad+"\n")
 		s.fail("lead", "status", nil)
 	}
+}
+
+func TestRotationMetricBoundaries(t *testing.T) {
+	s := lab(t)
+	s.initProject(Object{})
+	c := s.workspace("lead").Config.Rotation
+	for _, tc := range []struct {
+		metric    string
+		low, high int
+		sample    func(int) rotationUsage
+	}{
+		{"compactions", 3, 6, func(n int) rotationUsage { return rotationUsage{Compactions: n} }},
+		{"tools", 500, 1000, func(n int) rotationUsage { return rotationUsage{Tools: n} }},
+		{"output_chars", 100000, 200000, func(n int) rotationUsage { return rotationUsage{Characters: n} }},
+		{"images", 40, 80, func(n int) rotationUsage { return rotationUsage{Images: n} }},
+	} {
+		t.Run(tc.metric, func(t *testing.T) {
+			adaptive := session{Role: "development"}
+			for _, step := range []struct {
+				n     int
+				level string
+			}{
+				{tc.low - 1, "none"}, {tc.low, "evaluate"}, {tc.high - 1, "evaluate"}, {tc.high, "strong"},
+			} {
+				u := tc.sample(step.n)
+				u.Turns = 4
+				a := c.advice(adaptive, u, rotationCheck{Milestone: "M"}, "")
+				assertField(t, a, "level", step.level)
+				assertField(t, a, "prompt", step.level == "strong")
+				if step.level != "none" {
+					assertField(t, a, "reason", tc.metric)
+				}
+			}
+			u := tc.sample(tc.low)
+			assertField(t, c.advice(session{Role: "operations"}, u, rotationCheck{Milestone: "M"}, ""), "level", "recommend")
+			u.Turns = c.Development.Evaluate
+			assertField(t, c.advice(adaptive, u, rotationCheck{}, ""), "reason", "multiple_metrics")
+			for _, role := range []string{"troubleshooting", "review"} {
+				assertField(t, c.advice(session{Role: role}, tc.sample(tc.high), rotationCheck{}, ""), "level", "none")
+			}
+		})
+	}
+}
+
+func TestRotationShortHeavySession(t *testing.T) {
+	s := lab(t)
+	s.initProject(Object{})
+	testSession(s, "res", "research")
+	check := func(input Object) Object { return s.ok("res", "rotation check", input) }
+	for _, signal := range []string{"latency", "quality", "large_history"} {
+		x := check(Object{"signals": []string{signal}})
+		assertField(t, x, "reason", signal)
+		assertField(t, x, "prompt", true)
+	}
+	data := Object{"turns": []turnSample{{ID: "first", Tools: 500, Compactions: 3}}, "busy": "coding"}
+	x := check(data)
+	assertField(t, x, "reason", "multiple_metrics")
+	assertField(t, x, "prompt", false)
+	assertField(t, x, "blocked_by", "coding")
+	assertField(t, x, "estimated", true)
+	hits := x["triggers"].([]any)
+	if len(hits) != 2 {
+		t.Fatal(x)
+	}
+	assertField(t, hits[0].(Object), "metric", "compactions")
+	assertField(t, hits[1].(Object), "value", float64(500))
+	assertField(t, check(nil), "prompt", true)
+	// The same turn is enriched by a later page. Only the new maximum counts.
+	data = Object{"after": "first", "backfill": true, "turns": []turnSample{{ID: "first", Tools: 1000, Compactions: 2}}}
+	for range 2 {
+		x = check(data)
+		assertField(t, x, "level", "strong")
+		assertField(t, x, "reason", "tools")
+		assertField(t, x["usage"].(Object), "turns", float64(1))
+		assertField(t, x["usage"].(Object), "revision", float64(2))
+	}
+	write(t, s.file(meta+"/state/operations/deployments/build.yaml"), "state: building\n")
+	assertField(t, check(nil), "prompt", false)
+	status := s.ok("res", "status", nil)["rotation"].(Object)["sessions"].([]any)[0].(Object)
+	assertField(t, status, "level", "strong")
+	assertField(t, status, "prompt", false)
+	write(t, s.file(meta+"/state/operations/deployments/build.yaml"), "state: finished\n")
+	s.ok("res", "rotation defer", Object{"choice": "later", "revision": 2, "confirm": true})
+	assertField(t, check(Object{"after": "first", "turns": []turnSample{{ID: "second", Images: 80}}}), "level", "none")
+	assertField(t, check(Object{"manual": true}), "prompt", true)
 }
 func TestOperationsRoute(t *testing.T) {
 	s := lab(t)

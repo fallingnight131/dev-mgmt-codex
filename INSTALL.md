@@ -2,7 +2,7 @@
 
 把[仓库链接](https://github.com/fallingnight131/dev-mgmt-codex)发给 Agent，附上这句话即可。
 
-> 请按 INSTALL.md 为当前用户安装或升级 dev-mgmt，使用最新正式版，保留其他插件和项目数据。完成后验证插件，暂不初始化项目。
+> 请按 INSTALL.md 为当前用户安装或升级 dev-mgmt，使用最新正式版，保留其他插件和项目数据。完成后验证插件，告诉我哪些 Hooks 还需要审核以及在哪里操作。暂不初始化项目。
 
 从 v0.3.1 起，发行包是一个独立的[本地插件市场](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)。Codex 负责登记、安装和卸载。需要支持插件管理的 Codex、Git 和解压工具。发行包已包含当前平台的程序，无需 Go、MCP 或独立安装器。
 
@@ -17,7 +17,7 @@ codex plugin marketplace --help
 codex plugin marketplace list --json
 ```
 
-对相关市场运行 `codex plugin list --marketplace "<实际市场名>" --json`。记录同名插件的来源、ID、版本和启用状态。已安装目标版本时先执行第 5 步，验证通过即可结束。已有旧版时按[升级与迁移](#升级与迁移)处理。同名市场来自其他位置、目录内存在未知文件或有未确认的路径链接时，先查明归属，勿覆盖或重复登记。
+对相关市场运行 `codex plugin list --marketplace "<实际市场名>" --json`。记录同名插件的来源、ID、版本和启用状态。已安装目标版本时直接执行第 5 步，仍要核对和报告 Hooks。已有旧版时按[升级与迁移](#升级与迁移)处理。同名市场来自其他位置、目录内存在未知文件或有未确认的路径链接时，先查明归属，勿覆盖或重复登记。
 
 下文 `<CODEX_HOME>` 指当前客户端使用的 [Codex 数据目录](https://learn.chatgpt.com/docs/config-file/environment-variables)，通常是 `~/.codex`。尊重已有配置，不为装一个插件修改全局环境变量。以下目录约定中，插件源的位置可以自选。
 
@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.3.1 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.3.2 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.3.1_windows_amd64.zip` | `dev-mgmt_0.3.1_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.3.1_darwin_amd64.zip` | `dev-mgmt_0.3.1_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.3.1_linux_amd64.zip` | `dev-mgmt_0.3.1_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.3.2_windows_amd64.zip` | `dev-mgmt_0.3.2_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.3.2_darwin_amd64.zip` | `dev-mgmt_0.3.2_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.3.2_linux_amd64.zip` | `dev-mgmt_0.3.2_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -80,7 +80,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 ## 5. 验证和回退
 
-- 从安装回执的 `installedPath` 运行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。检查退出码、`ok`、`version` 和 Git 版本。普通目录显示 `initialized: false` 正常。
+- **新装、升级、重装和迁移后都要检查 Hooks 并向用户反馈。** 在源码和市场目录外，从安装回执的 `installedPath` 调用 `bin/dev-mgmt doctor hooks`，Windows 使用 `bin/dev-mgmt.exe doctor hooks`。检查退出码、`ok`、`version` 和 Git 版本。普通目录显示 `initialized: false` 正常。命令通过后仍需按[审核说明](#审核可选的会话钩子)检查 `data.hooks.events`，用用户的语言报告需要处理的项。无需等待用户决定是否信任才能完成安装。
 - 在新会话或刷新后的 `skills/list` 核对只有一个启用的 `dev-mgmt:workspace`，技能和图标位于安装副本内。对照安装前记录，确认其他插件的来源、文件、版本和启用状态未变。报告版本、实际来源目录和安装路径。
 - Windows 重装若同时遇到 `failed to back up plugin cache entry` 和 `os error 5`，先核对本插件是否被占用，稍候最多重试两次。不要强制结束其他程序。
 
@@ -97,13 +97,29 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 ### 审核可选的会话钩子
 
+`doctor hooks` 包含普通自检，额外通过本机 Codex 的 [App Server](https://learn.chatgpt.com/docs/app-server) 短连接只读查询 `hooks/list`，核对插件 ID、实际安装副本、启用状态和信任状态，无需已接管项目。只返回本插件的审核结论。普通 `doctor` 不启动这项查询，返回 `unchecked` 和检查指引。执行安装或升级的 Agent 负责传达提醒，不能依赖尚未获信任的钩子自行提醒用户。
+
+| 检查结果 | 安装回执中应说明的内容 |
+| --- | --- |
+| `ready` | 三项均已启用且已信任或受策略管理。无需重复授权。 |
+| `review` | 列出 `untrusted` 或 `modified` 项、受影响的自动功能和下面的审核入口。更新后重新检查，勿沿用旧版结果。 |
+| `disabled` | 指明哪些功能已由用户禁用，保留选择，不催促信任。 |
+| `missing` | 当前客户端没有发现部分钩子。刷新后核对来源、版本和安装副本，仍缺失时指出具体项目。 |
+| `unknown` 或缺少结果 | 无法核实，告知手动检查入口。安装成功不代表钩子已经生效。 |
+
+混合状态按 `events` 分项处理，`message` 可供回执参考。旧版没有 `doctor hooks` 时，先运行 `doctor`，如有客户端只读的 `hooks/list` 则按实际安装副本核对，否则按未知处理。不得代替用户信任、改写信任记录或绕过审核。用户决定暂不信任时，说明手动路径即可。
+
+首次安装后三项均待审核时，可这样回复用户。
+
+> 插件已安装。运维分派提示、会话轮换统计和图册自动收件还未启用。请在 Codex「设置 → Hooks」或 CLI 的 `/hooks` 核对 `dev-mgmt@dev-mgmt-codex` 的 UserPromptSubmit、Stop、PostCompact，确认来源和命令后自行决定是否信任。暂不信任也可以手动使用插件。
+
 本版由 `plugin.json` 声明三个本地命令钩子。它们使用随包的 `bin/dev-mgmt hook`，Windows 通过 PowerShell 调用 `bin/dev-mgmt.exe hook`。不需要常驻服务，也不修改项目的 `AGENTS.md`。
 
 | 钩子 | 作用 |
 | --- | --- |
 | `UserPromptSubmit` | 在已绑定的项目会话中识别服务启停等请求，补充运维分派、查图、收件或交接检查提示 |
-| `Stop` | 按轮次 ID 去重记录已完成交互，按项目设置从客户端提供的答复中提取图片片段 |
-| `PostCompact` | 辅助统计可见的自动压缩，同一轮只记一次 |
+| `Stop` | 去重统计完成轮次、最后答复的字符数和图片数。按项目设置提取图片片段 |
+| `PostCompact` | 记录可见的自动压缩并用于轮换评估，同一轮只记一次 |
 
 钩子从标准输入接收事件。只在已接管项目中按绑定工作，不读取聊天文件，不存提示词或整段答复。`figures.capture_inline` 默认开启，可在接管项目的 `.dev-mgmt/workspace.yaml` 关闭。开启时可提取 Mermaid、SVG 和本地图片链接，暂存能读到的工作区图片原件、代码块、来源会话与轮次，供 Agent 脱敏复核。临时副本位于 `.dev-mgmt/local/figure-inbox/`。无法判断像素内容，受限项目请先关闭自动收件。计数保存在工作区 `.dev-mgmt/state/session-rotations/`。钩子不联网、不发送消息、不执行服务操作、不创建或归档会话。
 
@@ -117,7 +133,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 v0.3.0 增加[项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md)。升级不扫描旧会话，不创建空图册，不重写已有工作区配置。旧工作区未指定 `figures` 时使用默认值。使用图册后，请让各会话统一使用新版 CLI，避免旧版覆写时丢失图册字段。回退前备份 `.dev-mgmt/artifacts/`、`.dev-mgmt/local/figure-inbox*`、`artifacts/figures/` 和关联原件，保留移交记录。旧版不能维护新版图册，禁止用旧 CLI 继续写入含图册数据的成果索引。
 
-已有工作区自动使用缺省轮换策略，原配置保留。旧版运维计划须由当前运维重新生成并核对授权。升级不会启动或重启业务服务。
+已有工作区保留原轮换配置，缺省的 `session_rotation.metrics` 自动采用[多指标轮换策略](plugins/dev-mgmt/skills/workspace/references/rotation.md#判断是否建议轮换)。不会自动读取旧对话或清空已有计数。旧版运维计划须由当前运维重新生成并核对授权。升级不会启动或重启业务服务。
 
 从 v0.2.0 起，新工作区默认按需预览。已有项目保留原配置、监听和旧脚本，先让运维核对活动验收、占用、旧部署回执和 `auto_include_new_tasks`。旧版个人集成预览仍可使用。切换多实例前按[运行方案和脚本协议](plugins/dev-mgmt/skills/workspace/references/operations.md)另行适配和复核。禁止把 `source: preview` 直接改名后就运行。升级不会自动创建、覆盖或停止现有实例。回退插件前先由运维核实并按授权交接新版实例和队列，旧 CLI 无法管理这些记录。
 

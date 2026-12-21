@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/zip"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -17,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fallingnight131/dev-mgmt-codex/internal/codex"
 	"github.com/fallingnight131/dev-mgmt-codex/internal/dm"
 )
 
@@ -183,12 +183,31 @@ func testMarketplaceInstall(t *testing.T, scenario string) {
 		var doctor struct {
 			OK      bool
 			Version string
-			Data    struct{ Initialized bool }
+			Data    struct {
+				Initialized bool
+				Hooks       struct {
+					State, Message string
+					Events         map[string]string
+				}
+			}
 		}
 		exe := filepath.Join(cache, "bin", target.binary())
 		runJSON(t, client, &doctor, exe, "doctor")
 		if !doctor.OK || doctor.Version != dm.Version || doctor.Data.Initialized {
 			t.Fatal("unexpected doctor result")
+		}
+		if h := doctor.Data.Hooks; h.State != "unchecked" || !strings.Contains(h.Message, "doctor hooks") {
+			t.Fatal("missing post-install verification reminder")
+		}
+		runJSON(t, client, &doctor, exe, "doctor", "hooks")
+		h := doctor.Data.Hooks
+		if !doctor.OK || h.State != "review" || len(h.Events) != 3 || !strings.Contains(h.Message, "设置 → Hooks") || !strings.Contains(h.Message, "/hooks") {
+			t.Fatal("missing hook review notice for native install or reinstall", h)
+		}
+		for _, event := range []string{"UserPromptSubmit", "Stop", "PostCompact"} {
+			if h.Events[event] != "untrusted" {
+				t.Fatalf("%s trust state changed: %v", event, h)
+			}
 		}
 		verifyDiscovery(t, client, cache, pluginID)
 		if i == 1 {
@@ -327,50 +346,6 @@ func verifyDiscovery(t *testing.T, client, cache, pluginID string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "codex", "app-server", "--stdio")
-	cmd.Dir = client
-	stdin, e := cmd.StdinPipe()
-	must(t, e)
-	out, e := cmd.StdoutPipe()
-	must(t, e)
-	must(t, cmd.Start())
-	defer func() {
-		_ = stdin.Close()
-		timer := time.AfterFunc(2*time.Second, cancel)
-		defer timer.Stop()
-		_ = cmd.Wait()
-	}()
-	reader := bufio.NewReader(out)
-	call := func(id int, method string, params dm.Object) json.RawMessage {
-		t.Helper()
-		req := dm.Object{"method": method, "params": params}
-		if id > 0 {
-			req["id"] = id
-		}
-		must(t, json.NewEncoder(stdin).Encode(req))
-		if id == 0 {
-			return nil
-		}
-		for {
-			b, e := reader.ReadBytes('\n')
-			must(t, e)
-			var resp struct {
-				ID     int
-				Result json.RawMessage
-				Error  json.RawMessage
-			}
-			if json.Unmarshal(b, &resp) != nil || resp.ID != id {
-				continue
-			}
-			if len(resp.Error) > 0 {
-				t.Fatal("app-server rejected " + method)
-			}
-			return resp.Result
-		}
-	}
-	call(1, "initialize", dm.Object{"clientInfo": dm.Object{"name": "dev_mgmt_test", "title": "isolated validation", "version": dm.Version}, "capabilities": dm.Object{"experimentalApi": true}})
-	call(0, "initialized", dm.Object{})
-	b := call(2, "skills/list", dm.Object{"cwds": []string{client}, "forceReload": true})
 	var result struct {
 		Data []struct {
 			Skills []struct {
@@ -380,7 +355,16 @@ func verifyDiscovery(t *testing.T, client, cache, pluginID string) {
 			}
 		}
 	}
-	must(t, json.Unmarshal(b, &result))
+	var listed struct {
+		Data []struct {
+			Hooks []struct {
+				PluginID, EventName, HandlerType, SourcePath, Source, TrustStatus, Command string
+				Enabled                                                                    bool
+			}
+			Errors []json.RawMessage
+		}
+	}
+	must(t, codex.Discover(ctx, client, dm.Version, &result, &listed))
 	n := 0
 	for _, d := range result.Data {
 		for _, s := range d.Skills {
@@ -396,18 +380,7 @@ func verifyDiscovery(t *testing.T, client, cache, pluginID string) {
 	if n != 1 {
 		t.Fatalf("expected one enabled dev-mgmt:workspace, got %d", n)
 	}
-	// Discovery is independent of trust. Do not approve hooks on behalf of
-	// the user, even in a disposable profile.
-	var listed struct {
-		Data []struct {
-			Hooks []struct {
-				PluginID, EventName, HandlerType, SourcePath, Source, TrustStatus, Command string
-				Enabled                                                                    bool
-			}
-			Errors []json.RawMessage
-		}
-	}
-	must(t, json.Unmarshal(call(3, "hooks/list", dm.Object{"cwds": []string{client}}), &listed))
+	// The installation checks must not modify trust, even in a disposable profile.
 	want := map[string]bool{"userPromptSubmit": true, "postCompact": true, "stop": true}
 	for _, d := range listed.Data {
 		if len(d.Errors) > 0 {

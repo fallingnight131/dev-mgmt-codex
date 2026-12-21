@@ -20,6 +20,14 @@ const docIndexPath = "docs/README.md"
 var docIndex []byte
 
 func doctor(w *workspace, _ empty) (any, error) {
+	return diagnose(w, false)
+}
+
+func doctorHooks(w *workspace, _ empty) (any, error) {
+	return diagnose(w, true)
+}
+
+func diagnose(w *workspace, checkHooks bool) (any, error) {
 	ver, err := w.git(w.Root).run("--version")
 	if err != nil {
 		return nil, err
@@ -43,8 +51,12 @@ func doctor(w *workspace, _ empty) (any, error) {
 			return nil, errors.New("插件与程序版本不一致")
 		}
 	}
-	_, codex := exec.LookPath("codex")
-	return Object{"root": w.Root, "initialized": w.initialized(), "os": runtime.GOOS, "arch": runtime.GOARCH, "codex_cli": codex == nil, "git": ver}, nil
+	_, cliErr := exec.LookPath("codex")
+	hooks := hookReport{State: "unchecked", Message: "安装、重装或升级后运行 dev-mgmt doctor hooks，检查哪些钩子需要用户审核并信任。"}
+	if checkHooks {
+		hooks = installedHooks(w.Root, manifest)
+	}
+	return Object{"root": w.Root, "initialized": w.initialized(), "os": runtime.GOOS, "arch": runtime.GOARCH, "codex_cli": cliErr == nil, "git": ver, "hooks": hooks}, nil
 }
 
 func initInventory(w *workspace) (Object, error) {

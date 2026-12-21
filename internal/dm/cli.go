@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.3.1"
+const Version = "0.3.2"
 
 type Object = map[string]any
 type empty struct{}
@@ -75,6 +75,7 @@ var actions = map[string]handler{
 	"conflict report":     command(reportConflict),
 	"conflict resolve":    command(resolveConflict),
 	"doctor":              command(doctor),
+	"doctor hooks":        command(doctorHooks),
 	"experiment close":    command(experimentClose),
 	"experiment create":   command(experimentCreate),
 	"forge issue":         command(forgeIssue),
@@ -263,7 +264,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains([]string{"doctor", "init plan", "repo inspect", "identity add", "identity list", "preview watch"}, name) {
+	if slices.Contains([]string{"doctor", "doctor hooks", "init plan", "repo inspect", "identity add", "identity list", "preview watch"}, name) {
 		return f(w, data)
 	}
 	if name != "init apply" && name != "init recover" && !w.initialized() {

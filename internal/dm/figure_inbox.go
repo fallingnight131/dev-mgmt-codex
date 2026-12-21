@@ -104,8 +104,40 @@ func (w *workspace) resolvePicture(body, cwd string) string {
 	return path
 }
 
+type inlinePicture struct{ kind, body string }
+
+// Count what appeared in the reply, independently of inbox deduplication,
+// file availability and the user's decision to allow saving originals.
+func replyPictures(message string) []inlinePicture {
+	if !strings.Contains(message, "![") && !strings.Contains(message, "\x60\x60\x60") && !strings.Contains(message, "~~~") {
+		return nil
+	}
+	var out []inlinePicture
+	for _, block := range pictureFence.FindAllStringSubmatch(message, -1) {
+		if block[1] != block[4] || strings.TrimSpace(block[3]) == "" {
+			continue
+		}
+		switch strings.ToLower(block[2]) {
+		case "mermaid", "mmd":
+			out = append(out, inlinePicture{"mmd", block[3]})
+		case "svg", "xml", "":
+			if strings.HasPrefix(strings.TrimSpace(block[3]), "<svg") {
+				out = append(out, inlinePicture{"svg", block[3]})
+			}
+		}
+	}
+	for _, item := range pictureLink.FindAllStringSubmatch(pictureFence.ReplaceAllString(message, ""), -1) {
+		out = append(out, inlinePicture{"link", item[1]})
+	}
+	return out
+}
+
 func (w *workspace) captureMessage(in historyInput) ([]capture, error) {
-	if in.Message == "" || !strings.Contains(in.Message, "![") && !strings.Contains(in.Message, "\x60\x60\x60") && !strings.Contains(in.Message, "~~~") {
+	return w.capturePictures(in, replyPictures(in.Message))
+}
+
+func (w *workspace) capturePictures(in historyInput, pictures []inlinePicture) ([]capture, error) {
+	if len(pictures) == 0 {
 		return nil, nil
 	}
 	m, e := w.captures()
@@ -187,24 +219,8 @@ func (w *workspace) captureMessage(in historyInput) ([]capture, error) {
 		m[id] = c
 		return nil
 	}
-	for _, block := range pictureFence.FindAllStringSubmatch(in.Message, -1) {
-		if block[1] != block[4] || strings.TrimSpace(block[3]) == "" {
-			continue
-		}
-		switch strings.ToLower(block[2]) {
-		case "mermaid", "mmd":
-			e = add("mmd", block[3])
-		case "svg", "xml", "":
-			if strings.HasPrefix(strings.TrimSpace(block[3]), "<svg") {
-				e = add("svg", block[3])
-			}
-		}
-		if e != nil {
-			return nil, e
-		}
-	}
-	for _, item := range pictureLink.FindAllStringSubmatch(pictureFence.ReplaceAllString(in.Message, ""), -1) {
-		if e = add("link", item[1]); e != nil {
+	for _, picture := range pictures {
+		if e = add(picture.kind, picture.body); e != nil {
 			return nil, e
 		}
 	}
@@ -354,9 +370,6 @@ func dismissFigure(w *workspace, in discardCapture) (any, error) {
 }
 
 func (w *workspace) pictureHint(a lifecycleEvent) string {
-	if a.Event == "Stop" && w.Config.Figures.Capture && w.guardRotation("figure collect") == nil {
-		_, _ = w.captureMessage(historyInput{Session: w.Actor, Turn: a.Turn, At: now(), Message: a.Reply, cwd: a.Cwd})
-	}
 	if a.Event != "UserPromptSubmit" {
 		return ""
 	}
