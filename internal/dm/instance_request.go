@@ -172,14 +172,15 @@ type profileChoice struct {
 	Services map[string]placement `json:"services"`
 }
 type runChoices struct {
-	State     string          `json:"state"`
-	Choice    string          `json:"choice"`
-	Profiles  []profileChoice `json:"profiles"`
-	Tasks     []runOption     `json:"tasks"`
-	Default   string          `json:"default_profile"`
-	Current   instances       `json:"instances"`
-	Questions []string        `json:"questions"`
-	Targets   []runTarget     `json:"targets,omitempty"`
+	Reuse     map[string]reuseAdvice `json:"reuse,omitempty"`
+	State     string                 `json:"state"`
+	Choice    string                 `json:"choice"`
+	Profiles  []profileChoice        `json:"profiles"`
+	Tasks     []runOption            `json:"tasks"`
+	Default   string                 `json:"default_profile"`
+	Current   instances              `json:"instances"`
+	Questions []string               `json:"questions"`
+	Targets   []runTarget            `json:"targets,omitempty"`
 }
 
 // Read only registration metadata. No snapshots, execution of project scripts
@@ -259,8 +260,9 @@ func resolveOperations(w *workspace, a opsPlanArgs) (any, error) {
 	} else {
 		c.Targets, e = w.resolveTargets(a, c.Current)
 		if e == nil {
+			c.Reuse = map[string]reuseAdvice{}
 			for index, t := range c.Targets {
-				if e = w.resolveSource(t, a.Action); e != nil {
+				if c.Reuse[t.ID], e = w.resolveSource(t, a.Action, c.Current); e != nil {
 					break
 				}
 				if a.Targets[index].Source.Kind == "" {
@@ -276,37 +278,50 @@ func resolveOperations(w *workspace, a opsPlanArgs) (any, error) {
 	return c, nil
 }
 
-func (w *workspace) resolveSource(t runTarget, action string) error {
+func (w *workspace) resolveSource(t runTarget, action string, live instances) (reuseAdvice, error) {
 	s, e := w.spec(t.Profile)
 	if e != nil {
-		return e
+		return reuseAdvice{}, e
 	}
+	review := w.reviewProfile(s)
 	need, e := limitServices(&s, t.Services)
 	if e != nil {
-		return e
+		return reuseAdvice{}, e
 	}
 	if len(need) == 0 {
-		return errors.New("请为所选实例配置工作区服务")
+		return reuseAdvice{}, errors.New("请为所选实例配置工作区服务")
 	}
-	if action == "stop" || action == "restart" {
-		return nil
-	}
-	if t.Source.Kind == "saved" {
-		_, e = w.savedSource(t.Source, need)
-		return e
-	}
-	sel, _, e := w.expandInputs(t.Source, need)
-	if e != nil {
-		return e
-	}
-	for _, repo := range keys(sel) {
-		for _, item := range sel[repo] {
-			if _, e = w.checkout(item, repo, false); e != nil {
-				return e
+	var structure map[string]string
+	switch {
+	case action == "stop" || action == "restart":
+	case t.Source.Kind == "saved":
+		if _, e = w.savedSource(t.Source, need); e != nil {
+			return reuseAdvice{}, e
+		}
+	default:
+		sel, _, e := w.expandInputs(t.Source, need)
+		if e != nil {
+			return reuseAdvice{}, e
+		}
+		dirs := map[string]string{}
+		for _, repo := range keys(sel) {
+			for _, item := range sel[repo] {
+				if _, e = w.checkout(item, repo, false); e != nil {
+					return reuseAdvice{}, e
+				}
+			}
+			if len(sel[repo]) == 1 {
+				dirs[repo] = sel[repo][0].Repos[repo].Worktree
+			}
+		}
+		if t.Source.Content == "working" && !t.Fixed && !s.needsBuild() && len(dirs) == len(need) {
+			structure, e = w.structure(s, &instanceRun{Direct: dirs, Directories: dirs})
+			if e != nil {
+				return reuseAdvice{}, e
 			}
 		}
 	}
-	return nil
+	return adviseReuse(s, t, live, structure, review), nil
 }
 
 func (w *workspace) resolveTargets(a opsPlanArgs, live instances) ([]runTarget, error) {

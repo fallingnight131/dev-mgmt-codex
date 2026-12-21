@@ -59,11 +59,8 @@ func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instan
 		s.Run = old.Run
 		return s, a, nil, nil
 	}
-	for _, n := range s.Order {
-		b := s.Placements[n]
-		if b.Source == "workspace" && (s.Hosts[b.Host].Kind != "local" || s.Services[n].Update == "build_and_restart") {
-			s.Run.Target.Fixed = true
-		}
+	if s.needsBuild() {
+		s.Run.Target.Fixed = true
 	}
 	if t.Watch && (s.Run.Target.Fixed || t.Source.Kind != "worktrees" || t.Source.Content != "working") {
 		return s, a, nil, errors.New("仅工作树实时运行可开启监听")
@@ -125,6 +122,20 @@ func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
 		one, _, err := w.planScope(unit, s, trust)
 		if err != nil {
 			return sc, err
+		}
+		if !unit.Stop {
+			if sc.Reuse == nil {
+				sc.Reuse = map[string]reuseAdvice{}
+			}
+			advice := adviseReuse(s, t, live, one.Structure, profileReview{Trusted: true})
+			sc.Reuse[t.ID] = advice
+			if advice.State == "structure_changed" {
+				for _, n := range s.Order {
+					if b := s.Placements[n]; b.Source == "workspace" {
+						sc.Prompts = append(sc.Prompts, b.Host)
+					}
+				}
+			}
 		}
 		sc.Units = append(sc.Units, one)
 		sc.Order = append(sc.Order, t.ID)

@@ -30,4 +30,4 @@
 - 实际验收样本、截图、报告和交付件保存在 `artifacts/`。
 - 首次收录图片后，可在 `artifacts/figures/index.html` 浏览项目图册，通过 `figure find` 查看原图和历史版本。
 - 任务进度、会话记忆和可执行的运维配置分别保存在 `.dev-mgmt/tasks/`、`.dev-mgmt/memory/` 和 `.dev-mgmt/operations/`。
-- 临时下载和依赖缓存在 `.dev-mgmt/cache/`。本机数据库与日志分别在 `.dev-mgmt/local/data/` 和 `.dev-mgmt/local/logs/`，可通过 `workspace env` 查找实际路径。
+- 临时下载和依赖缓存在 `.dev-mgmt/cache/`。本机数据库与日志分别在 `.dev-mgmt/local/data/` 和 `.dev-mgmt/local/logs/`，使用 `dev-mgmt run --service 服务名 -- 程序 参数` 执行前台任务，可用 `workspace env` 查目录。服务启动先用 `ops route`，整理散落文件时可用 `workspace audit` 只读检查。

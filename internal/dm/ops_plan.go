@@ -31,19 +31,21 @@ type job struct {
 	Output   *buildOutput `json:"output,omitempty" yaml:"output,omitempty"`
 }
 type scope struct {
-	Run     *instanceRun    `json:"run,omitempty" yaml:"run,omitempty"`
-	Units   []scope         `json:"instances,omitempty" yaml:"instances,omitempty"`
-	Issues  []resourceIssue `json:"issues,omitempty" yaml:"issues,omitempty"`
-	Args    opsPlanArgs     `json:"request" yaml:"request"`
-	Config  string          `json:"config"`
-	Version string          `json:"version"`
-	Current string          `json:"current"`
-	Jobs    map[string]job  `json:"jobs"`
-	Order   []string        `json:"order"`
-	Prompts []string        `json:"confirm_hosts" yaml:"confirm_hosts"`
-	Shared  []string        `json:"shared"`
-	Blocked []string        `json:"blocked"`
-	Tasks   []string        `json:"tasks"`
+	Reuse     map[string]reuseAdvice `json:"reuse,omitempty" yaml:"reuse,omitempty"`
+	Structure map[string]string      `json:"structure,omitempty" yaml:"structure,omitempty"`
+	Run       *instanceRun           `json:"run,omitempty" yaml:"run,omitempty"`
+	Units     []scope                `json:"instances,omitempty" yaml:"instances,omitempty"`
+	Issues    []resourceIssue        `json:"issues,omitempty" yaml:"issues,omitempty"`
+	Args      opsPlanArgs            `json:"request" yaml:"request"`
+	Config    string                 `json:"config"`
+	Version   string                 `json:"version"`
+	Current   string                 `json:"current"`
+	Jobs      map[string]job         `json:"jobs"`
+	Order     []string               `json:"order"`
+	Prompts   []string               `json:"confirm_hosts" yaml:"confirm_hosts"`
+	Shared    []string               `json:"shared"`
+	Blocked   []string               `json:"blocked"`
+	Tasks     []string               `json:"tasks"`
 }
 type deployment struct {
 	CLI        string            `json:"cli,omitempty" yaml:"cli,omitempty"`
@@ -163,6 +165,12 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 	}
 	if spec.Run != nil {
 		sc.Current = prior.Version
+		if !in.Stop {
+			sc.Structure, e = w.structure(spec, spec.Run)
+			if e != nil {
+				return sc, nil, e
+			}
+		}
 	}
 	for _, id := range spec.Order {
 		s, b := spec.Services[id], spec.Placements[id]

@@ -160,6 +160,11 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 	if e != nil {
 		return e
 	}
+	// Give service launchers explicit destinations. The control script's
+	// reply and stderr remain private and are never copied into service logs.
+	outPath, errPath := logNames(projectEnv["DEV_MGMT_LOG_DIR"])
+	projectEnv["DEV_MGMT_STDOUT_LOG"] = outPath + ".log"
+	projectEnv["DEV_MGMT_STDERR_LOG"] = errPath + ".log"
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(name) {

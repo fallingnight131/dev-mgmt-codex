@@ -136,8 +136,72 @@ func (w *workspace) captureMessage(in historyInput) ([]capture, error) {
 	return w.capturePictures(in, replyPictures(in.Message))
 }
 
+// The same validation and byte limits apply to immediate delivery and
+// lock contention. A deferred image must not depend on a transient source.
+type preparedPicture struct {
+	Item capture
+	Data []byte
+}
+
+func (w *workspace) preparePictures(in historyInput, pictures []inlinePicture) ([]preparedPicture, error) {
+	var batch []preparedPicture
+	remaining := int64(16 << 20)
+	seen := map[string]bool{}
+	for _, pic := range pictures {
+		kind, body := pic.kind, pic.body
+		id := "cap-" + fingerprint([]string{in.Session, in.Turn, kind, body})[:24]
+		if seen[id] {
+			continue
+		}
+		if len(batch) >= 64 {
+			return batch, errors.New("请分批补录，每次最多 64 项")
+		}
+		seen[id] = true
+		c := capture{ID: id, Session: in.Session, Turn: in.Turn, At: in.At, Kind: kind, State: "waiting"}
+		if kind == "link" {
+			c.Path = w.resolvePicture(body, in.cwd)
+			if c.Path == "" {
+				c.Note = "仅有外部或无法解析的链接，请向原会话核实"
+			} else {
+				c.Original = c.Path
+				body = ""
+				p, err := w.path(c.Path)
+				if err == nil {
+					if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() && st.Size() <= remaining {
+						remaining -= st.Size()
+						if data, err := os.ReadFile(p); err == nil && len(data) > 0 && int64(len(data)) == st.Size() && !secret.Match(data) {
+							body = string(data)
+						}
+					}
+				}
+				if body == "" {
+					c.Note = "未复制，链接文件不可用、超限或需脱敏核实"
+				}
+			}
+		} else if len(body) > 512<<10 || safeText(body) != nil || strings.ContainsRune(body, 0) {
+			c.Note = "未收录过大或可能含敏感信息的内容，请人工核对"
+		}
+		if c.Note == "" {
+			c.SHA = digest([]byte(body))
+			c.Path = c.staged()
+		} else {
+			body = ""
+		}
+		batch = append(batch, preparedPicture{c, []byte(body)})
+	}
+	return batch, nil
+}
+
 func (w *workspace) capturePictures(in historyInput, pictures []inlinePicture) ([]capture, error) {
-	if len(pictures) == 0 {
+	batch, e := w.preparePictures(in, pictures)
+	if e != nil {
+		return nil, e
+	}
+	return w.receivePictures(batch)
+}
+
+func (w *workspace) receivePictures(batch []preparedPicture) ([]capture, error) {
+	if len(batch) == 0 {
 		return nil, nil
 	}
 	m, e := w.captures()
@@ -173,63 +237,27 @@ func (w *workspace) capturePictures(in historyInput, pictures []inlinePicture) (
 		return false
 	}
 	var added []capture
-	remaining := int64(16 << 20)
-	staged := map[string]string{}
-	add := func(kind, body string) error {
-		if len(added) >= 64 {
-			return errors.New("请分批补录，每次最多 64 项")
-		}
-		id := "cap-" + fingerprint([]string{in.Session, in.Turn, kind, body})[:24]
-		if _, ok := m[id]; ok {
-			return nil
-		}
-		c := capture{ID: id, Session: in.Session, Turn: in.Turn, At: in.At, Kind: kind, State: "waiting"}
-		if kind == "link" {
-			c.Path = w.resolvePicture(body, in.cwd)
-			if c.Path == "" {
-				c.Note = "仅有外部或无法解析的链接，请向原会话核实"
-			} else {
-				c.Original = c.Path
-				body = ""
-				p, err := w.path(c.Path)
-				if err == nil {
-					if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() && st.Size() <= remaining {
-						remaining -= st.Size()
-						if data, err := os.ReadFile(p); err == nil && len(data) > 0 && int64(len(data)) == st.Size() && !secret.Match(data) {
-							body = string(data)
-						}
-					}
-				}
-				if body == "" {
-					c.Note = "未复制，链接文件不可用、超限或需脱敏核实"
-				}
-			}
-		} else if len(body) > 512<<10 || safeText(body) != nil || strings.ContainsRune(body, 0) {
-			c.Note = "未收录过大或可能含敏感信息的内容，请人工核对"
+	staged := map[string][]byte{}
+	for _, pic := range batch {
+		c := pic.Item
+		if _, ok := m[c.ID]; ok {
+			continue
 		}
 		if c.Note == "" {
-			c.SHA = digest([]byte(body))
 			if hasOriginal(c.SHA) {
-				return nil
+				continue
 			}
-			c.Path = c.staged()
-			staged[c.Path] = body
+			staged[c.staged()] = pic.Data
 		}
 		added = append(added, c)
-		m[id] = c
-		return nil
-	}
-	for _, picture := range pictures {
-		if e = add(picture.kind, picture.body); e != nil {
-			return nil, e
-		}
+		m[c.ID] = c
 	}
 	for _, path := range keys(staged) {
 		dst, err := w.path(path)
 		if err != nil {
 			return nil, err
 		}
-		data := []byte(staged[path])
+		data := staged[path]
 		if err = seed(dst, data); err != nil {
 			return nil, err
 		}

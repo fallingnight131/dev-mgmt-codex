@@ -1,5 +1,5 @@
 // Package dm implements the on-disk dev-mgmt protocol. Each CLI invocation owns
-// its workspace lock; the watcher acquires it separately for every refresh.
+// the lock for its state changes. Long commands use a session lease instead.
 package dm
 
 import (
@@ -13,9 +13,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
-const Version = "0.3.2"
+const Version = "0.4.0"
 
 type Object = map[string]any
 type empty struct{}
@@ -150,6 +151,8 @@ var actions = map[string]handler{
 	"task show":           command(showTask),
 	"task snapshot":       command(snapshotTask),
 	"workspace env":       command(workspaceEnv),
+	"status brief":        command(briefStatus),
+	"workspace audit":     command(workspaceAudit),
 }
 
 func Main(args []string, stdin io.Reader, out io.Writer) int {
@@ -159,7 +162,14 @@ func Main(args []string, stdin io.Reader, out io.Writer) int {
 		}
 		return 0
 	}
-	result, err := execute(args, stdin)
+	var result any
+	var err error
+	exit := 0
+	if i := runIndex(args); i >= 0 {
+		result, exit, err = runCommand(append(slices.Clone(args[:i]), args[i+1:]...))
+	} else {
+		result, err = execute(args, stdin)
+	}
 	resp := Object{"ok": err == nil, "version": Version}
 	if result != nil {
 		resp["data"] = result
@@ -169,10 +179,10 @@ func Main(args []string, stdin io.Reader, out io.Writer) int {
 	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	if enc.Encode(resp) != nil || err != nil {
+	if enc.Encode(resp) != nil || err != nil && exit == 0 {
 		return 1
 	}
-	return 0
+	return exit
 }
 func execute(args []string, stdin io.Reader) (any, error) {
 	var root string
@@ -220,12 +230,12 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		case "--version", "version":
 			return Version, nil
 		case "--help", "-h", "help":
-			var names []string
+			names := []string{"run"}
 			for k := range actions {
 				names = append(names, k)
 			}
 			sort.Strings(names)
-			return Object{"usage": "dev-mgmt [--root PATH] [--session ID] GROUP [ACTION] [--input FILE|- | --json OBJECT]", "commands": names}, nil
+			return Object{"usage": "dev-mgmt [--root PATH] [--session ID] GROUP [ACTION] [--input FILE|- | --json OBJECT]", "run": runUsage, "commands": names}, nil
 		default:
 			words = append(words, a)
 		}
@@ -247,20 +257,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if !ok {
 		return nil, errors.New("未知命令，请运行 dev-mgmt --help")
 	}
-	if root == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		root = cwd
-		for p := cwd; p != filepath.Dir(p); p = filepath.Dir(p) {
-			if exists(filepath.Join(p, meta, "workspace.yaml")) {
-				root = p
-				break
-			}
-		}
-	}
-	w, err := openWorkspace(root, session)
+	w, err := locateWorkspace(root, session)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +266,9 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	}
 	if name != "init apply" && name != "init recover" && !w.initialized() {
 		return nil, errors.New("NOT_INITIALIZED 请先运行 init plan")
+	}
+	if name == "status" {
+		return f(w, data)
 	}
 	if name == "init recover" && !exists(filepath.Join(w.Root, meta, rootCheckpoint)) {
 		return nil, errors.New("没有根仓库恢复记录，请先执行 init plan")
@@ -288,6 +288,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlock = sync.OnceFunc(unlock)
 	defer unlock()
 	if w.initialized() {
 		if err = w.guardRotation(name); err != nil {
@@ -297,7 +298,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if name == "init recover" {
 		return f(w, data)
 	}
-	if name != "init apply" && name != "status" {
+	if name != "init apply" {
 		ch, e := w.rootChange()
 		if e != nil {
 			return nil, e
@@ -311,7 +312,27 @@ func execute(args []string, stdin io.Reader) (any, error) {
 			return nil, err
 		}
 	}
+	if name == "workspace audit" {
+		var a auditArgs
+		if e := decode(data, &a); e != nil {
+			return nil, e
+		}
+		if !a.Baseline {
+			unlock()
+		}
+		return workspaceAudit(w, a)
+	}
+	var pending error
+	if slices.Contains([]string{"status brief", "rotation check", "rotation prepare", "rotation accept", "rotation archive", "figure inbox", "figure save", "task close", "session history"}, name) && member(w) == nil {
+		pending = w.replayHooks(0)
+		if pending != nil && name != "status brief" && name != "figure inbox" {
+			return nil, pending
+		}
+	}
 	result, err := f(w, data)
+	if info, ok := result.(Object); ok && pending != nil && err == nil {
+		info["event_error"] = pending.Error()
+	}
 	if err == nil && slices.Contains([]string{"git commit", "git sync", "memory put", "research write", "task close", "task progress"}, name) {
 		w.refreshFigures()
 	}
@@ -329,4 +350,21 @@ func stale(want, have int) error {
 		return fmt.Errorf("STALE_REVISION 当前修订号为 %d，请重新读取", have)
 	}
 	return nil
+}
+
+func locateWorkspace(root, session string) (*workspace, error) {
+	if root == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		root = cwd
+		for p := cwd; p != filepath.Dir(p); p = filepath.Dir(p) {
+			if exists(filepath.Join(p, meta, "workspace.yaml")) {
+				root = p
+				break
+			}
+		}
+	}
+	return openWorkspace(root, session)
 }

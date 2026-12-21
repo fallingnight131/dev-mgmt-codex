@@ -27,6 +27,9 @@ func transfer(w *workspace, in transferArgs) (any, error) {
 	if s.Primary.ID != in.Previous || s.find(w.Actor).ID != "" {
 		return nil, errors.New("原主会话已变更或当前会话另有职责")
 	}
+	if e := w.runIdle(s.Primary.ID); e != nil {
+		return nil, e
+	}
 	if e := w.save("local/transfer/"+token()+".yaml", Object{"old": s.Primary, "new": w.Actor, "evidence": in.Evidence, "at": now()}); e != nil {
 		return nil, e
 	}

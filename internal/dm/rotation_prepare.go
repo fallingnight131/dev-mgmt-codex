@@ -188,7 +188,11 @@ func prepareRotation(w *workspace, a prepareArgs) (any, error) {
 	if e = w.writeHandover(r, a.Note, scene); e != nil {
 		return nil, e
 	}
-	return b.save(w, r)
+	result, err := b.save(w, r)
+	if err == nil {
+		r.Audit = w.auditSummary(x.Task)
+	}
+	return result, err
 }
 
 type assignArgs struct {

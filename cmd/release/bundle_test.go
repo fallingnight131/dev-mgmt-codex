@@ -35,7 +35,7 @@ func TestBundleInputs(t *testing.T) {
 	}
 	files, err := loadBundle(dir)
 	must(t, err)
-	if len(files) != 16 || len(files) != len(bundlePaths) {
+	if len(files) != 17 || len(files) != len(bundlePaths) {
 		t.Fatalf("unexpected bundle contents (%d files)", len(files))
 	}
 	for _, tc := range []struct{ name, before, after string }{
@@ -110,7 +110,7 @@ func TestNativeArchive(t *testing.T) {
 			if sys == "windows" {
 				name += ".exe"
 			}
-			for _, required := range []string{".agents/plugins/marketplace.json", "plugins/dev-mgmt/plugin.json", "plugins/dev-mgmt/skills/workspace/SKILL.md", name} {
+			for _, required := range []string{".agents/plugins/marketplace.json", "plugins/dev-mgmt/plugin.json", "plugins/dev-mgmt/skills/workspace/SKILL.md", skillDir + "references/execution.md", name} {
 				r, err := reader.Open(required)
 				must(t, err)
 				must(t, r.Close())

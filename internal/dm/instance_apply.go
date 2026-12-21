@@ -152,6 +152,7 @@ func recoverInstances(w *workspace, in instanceRecoveryArgs) (any, error) {
 		if old.Version == r.Version || old.Plan == d.ID {
 			r.Previous = old.Previous
 		}
+		r.recordVerification(sc, old)
 		if e = w.saveLive(r); e != nil {
 			return nil, e
 		}

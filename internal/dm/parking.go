@@ -84,6 +84,9 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 	if tr.Parked != "" {
 		return t, nil
 	}
+	if e = w.runIdle(tr.Owner); e != nil {
+		return nil, e
+	}
 	if e = w.checkInstanceTask(t.ID, in.Repo); e != nil {
 		return nil, e
 	}

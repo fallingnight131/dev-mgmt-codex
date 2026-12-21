@@ -317,6 +317,7 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		result.Version = ""
 	}
 	if sc.Run != nil {
+		result.recordVerification(sc, previous)
 		if e = w.saveLive(result); e != nil {
 			return result, rollback(e)
 		}

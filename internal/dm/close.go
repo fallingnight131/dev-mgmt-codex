@@ -26,13 +26,14 @@ type retire struct {
 	Removed  bool   `json:"removed"`
 }
 type closePlan struct {
-	Plan     string   `json:"plan"`
-	ID       string   `json:"id"`
-	Rev      int      `json:"revision"`
-	Repos    []retire `json:"repositories"`
-	Sessions []string `json:"sessions"`
-	Blocked  []string `json:"blocked"`
-	State    string   `json:"state"`
+	Audit    *auditReport `json:"audit,omitempty"`
+	Plan     string       `json:"plan"`
+	ID       string       `json:"id"`
+	Rev      int          `json:"revision"`
+	Repos    []retire     `json:"repositories"`
+	Sessions []string     `json:"sessions"`
+	Blocked  []string     `json:"blocked"`
+	State    string       `json:"state"`
 }
 
 func (w *workspace) retirement(t task, id string) (retire, error) {
@@ -203,6 +204,9 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 	}
 	for _, item := range s.Others {
 		if item.Task == t.ID && slices.Contains([]string{"development", "review", "troubleshooting"}, item.Role) {
+			if err := w.runIdle(item.ID); err != nil {
+				p.Blocked = append(p.Blocked, item.ID+" "+err.Error())
+			}
 			if err := w.pictureClear(item); err != nil {
 				p.Blocked = append(p.Blocked, item.ID+" "+err.Error())
 			}
@@ -244,6 +248,9 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 		return nil, e
 	}
 	if !in.Confirm || t.State == "closed" {
+		if t.State != "closed" {
+			p.Audit = w.auditSummary(t.ID)
+		}
 		return p, nil
 	}
 	if p.Plan != in.Plan || len(p.Blocked) > 0 || !in.Idle || in.Summary == "" || safeText(in.Summary) != nil {

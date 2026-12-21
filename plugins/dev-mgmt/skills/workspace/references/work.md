@@ -1,10 +1,10 @@
 # 任务与知识协作
 
-以下命令均在项目根调用插件 CLI。JSON 示例使用虚构的 ID。每次先读 `status`，只处理当前真实会话的职责。
+以下命令均在项目根调用插件 CLI。JSON 示例使用虚构的 ID。核实项目及当前真实会话。日常开工按需查 `status brief` 的 `session`、`task.worktrees`、`operations_route`、`rotation` 和 `figures.inbox`。按本次范围增量 `memory read`，应用后才 `memory ack`。安装依赖和测试见[命令和日志](execution.md)。
 
 ## 接续既有规范
 
-新建、恢复和交接会话时，从工作区根运行 `status`。查看 `conventions.paths`、`decisions`、`changed`、`pending`。没有索引的旧项目仍可使用，先读原有规范，待用户要求接管或补充索引时再执行[初始化](setup.md)。不得因目录里缺少 `AGENTS.md` 就修改该文件或重新初始化。
+`registered_only: true` 表示只查了登记信息。写代码前在自己的工作树核实实际路径、分支、未提交改动及适用规范。首次接管、异常恢复、规范变化或全面核对时从工作区根运行 `status`。查看 `conventions.paths`、`decisions`、`changed`、`pending`。没有索引的旧项目仍可使用，先读原有规范，待用户要求接管或补充索引时再执行[初始化](setup.md)。不得因目录里缺少 `AGENTS.md` 就修改该文件或重新初始化。
 
 按 `repositories.yaml` 把原仓库下的规范路径映射到本任务实际检出的位置。项目根的共享规则单独核对。对目标目录逐层查找 `AGENTS.override.md`、`AGENTS.md` 及本项目配置的其他规范文件。核实工作树中后来新增的规则，同目录优先适用的文件和更具体的作用范围。只将当前任务需要的上下文交给新会话。
 

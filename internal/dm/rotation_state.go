@@ -14,6 +14,7 @@ const rotationsFile = rotationDir + "index.yaml"
 // Only hashes, scope and receipts go here. The human-readable notes are
 // immutable, and a refresh creates a new numbered document.
 type rotation struct {
+	Audit        *auditReport `json:"audit,omitempty" yaml:"-"`
 	ID           string       `json:"id"`
 	Revision     int          `json:"revision"`
 	Stage        string       `json:"stage"`
@@ -134,13 +135,30 @@ func (w *workspace) rotationStatus(out Object) error {
 			} else if a, ok := out["acceptance"].(Object); ok && a["active"] != nil {
 				blocked = "acceptance"
 			}
-			suggestions = append(suggestions, w.rotationAdvice(x, u[x.ID], rotationCheck{}, blocked))
+			suggestions = append(suggestions, w.Config.Rotation.advice(x, u[x.ID], rotationCheck{}, blocked))
 		}
 	}
 	out["rotation"] = Object{"pending": pending, "sessions": suggestions, "recoverable_primary": interrupted,
 		"enabled": w.Config.Rotation.Enabled, "metrics": w.Config.Rotation.Metrics}
 	out["operations_route"] = b.opsRoute(s, w.Actor)
 	return nil
+}
+
+// Safety checks for a suggested handover can invoke Git for every owned
+// tree. Recheck the assignment after releasing the status snapshot lock.
+func (w *workspace) checkStatusPrompts(out Object) {
+	for _, item := range out["rotation"].(Object)["sessions"].([]Object) {
+		if item["prompt"] != true {
+			continue
+		}
+		x, e := w.managedSession(item["session"].(string))
+		if e == nil {
+			e = w.promptSafety(x)
+		}
+		if e != nil {
+			item["blocked_by"], item["prompt"] = e.Error(), false
+		}
+	}
 }
 
 // The workspace lock serializes commands. During a multi-file cutover only
@@ -159,7 +177,7 @@ func (w *workspace) guardRotation(name string) error {
 			return fmt.Errorf("ROTATION_RECOVERY_REQUIRED 请先用 rotation recover 续办 %s", r.ID)
 		}
 	}
-	if strings.HasPrefix(name, "rotation ") || name == "task show" || name == "ops route" {
+	if strings.HasPrefix(name, "rotation ") || name == "task show" || name == "ops route" || name == "status brief" {
 		return nil
 	}
 	if b.frozen(w.Actor) {

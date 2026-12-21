@@ -144,6 +144,9 @@ func (w *workspace) checkout(t task, id string, write bool) (git, error) {
 		if err := w.require("development"); err != nil {
 			return git{}, err
 		}
+		if err := w.runIdle(w.Actor); err != nil {
+			return git{}, err
+		}
 		if slices.Contains([]string{"pending", "creating", "paused", "closing", "closed"}, t.State) {
 			return git{}, errors.New("当前任务状态不可写")
 		}
@@ -526,6 +529,11 @@ func handoffTask(w *workspace, a handoffArgs) (any, error) {
 		return t, errors.New("当前状态不允许交接")
 	}
 	for id, newOwner := range a.Owners {
+		if r := t.Repos[id]; r != nil {
+			if err = w.runIdle(r.Owner); err != nil {
+				return t, err
+			}
+		}
 		if err = w.dev(newOwner, t.ID); err != nil {
 			return t, err
 		}

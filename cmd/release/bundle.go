@@ -34,6 +34,7 @@ var bundlePaths = []string{
 	skillDir + "references/acceptance.md",
 	skillDir + "references/figures.md",
 	skillDir + "references/delivery.md",
+	skillDir + "references/execution.md",
 	skillDir + "references/operations.md",
 	skillDir + "references/rotation.md",
 	skillDir + "references/setup.md",

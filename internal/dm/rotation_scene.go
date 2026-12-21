@@ -43,6 +43,9 @@ func (w *workspace) rotationEntries(dir string) ([]os.DirEntry, error) {
 // Long-running processes and external editors must also be checked by the
 // desktop. The workspace lock alone cannot prove that a writer has exited.
 func (w *workspace) rotationSafety(x session) error {
+	if e := w.runIdle(x.ID); e != nil {
+		return e
+	}
 	frozen, e := w.frozen()
 	if e != nil {
 		return e

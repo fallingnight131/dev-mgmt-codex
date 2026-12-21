@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.3.2 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.4.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.3.2_windows_amd64.zip` | `dev-mgmt_0.3.2_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.3.2_darwin_amd64.zip` | `dev-mgmt_0.3.2_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.3.2_linux_amd64.zip` | `dev-mgmt_0.3.2_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.4.0_windows_amd64.zip` | `dev-mgmt_0.4.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.4.0_darwin_amd64.zip` | `dev-mgmt_0.4.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.4.0_linux_amd64.zip` | `dev-mgmt_0.4.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -113,7 +113,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 > 插件已安装。运维分派提示、会话轮换统计和图册自动收件还未启用。请在 Codex「设置 → Hooks」或 CLI 的 `/hooks` 核对 `dev-mgmt@dev-mgmt-codex` 的 UserPromptSubmit、Stop、PostCompact，确认来源和命令后自行决定是否信任。暂不信任也可以手动使用插件。
 
-本版由 `plugin.json` 声明三个本地命令钩子。它们使用随包的 `bin/dev-mgmt hook`，Windows 通过 PowerShell 调用 `bin/dev-mgmt.exe hook`。不需要常驻服务，也不修改项目的 `AGENTS.md`。
+本版由 `plugin.json` 声明三个本地命令钩子。它们使用随包的 `bin/dev-mgmt hook`，Windows 复用宿主 PowerShell 直接调用 `bin/dev-mgmt.exe hook`，无需再启动一层 PowerShell。Windows 上需使用 PowerShell 宿主，其他外壳请先核实兼容性。不需要常驻服务，也不修改项目的 `AGENTS.md`。
 
 | 钩子 | 作用 |
 | --- | --- |
@@ -125,9 +125,13 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 安装后在 Codex 桌面端打开「设置 → Hooks」或输入框中的审核入口。CLI 使用 `/hooks`。核对来源为已安装的 `dev-mgmt@dev-mgmt-codex` 和命令后，由用户决定是否信任。安装者不代替用户批准。插件更新后如提示重新审核，重复核对。详见 [Codex 插件钩子说明](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)。
 
-未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。展示前由 Agent 执行 `figure save`，历史图片按授权使用 `figure collect` 补录。用 `status` 和 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
+未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。展示前由 Agent 执行 `figure save`，历史图片按授权使用 `figure collect` 补录。直接用 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
+
+v0.4.0 改动了三项 Windows 钩子命令。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
 
 ### 旧工作区兼容
+
+升级前等前台命令结束，核对进行中的交接和部署。所有参与同一项目的会话应切到同一版本，旧的未执行部署计划需要重新生成。已有运维脚本与本地数据原样保留，运维按需接入新的日志变量。旧项目无需重新初始化，可按[巡检说明](plugins/dev-mgmt/skills/workspace/references/execution.md)建立根目录基准。
 
 升级后原项目可以继续使用，安装本身不触发初始化、改写 `AGENTS.md`、移动仓库、切分支或归档会话。
 

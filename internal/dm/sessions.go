@@ -82,6 +82,11 @@ func bindSession(w *workspace, a bindArgs) (any, error) {
 		if target.ID != "" && x.ID != target.ID && target.ID != a.Replace {
 			return nil, errors.New("更换常驻会话需先核对交接，再提供原会话 ID")
 		}
+		if x.ID != target.ID && target.ID != "" {
+			if e := w.runIdle(target.ID); e != nil {
+				return nil, e
+			}
+		}
 		*target = x
 	case "research", "review", "troubleshooting", "development":
 		if x.Task != "" || x.Role == "development" {

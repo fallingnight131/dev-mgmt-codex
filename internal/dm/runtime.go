@@ -8,14 +8,16 @@ import (
 )
 
 type runtimeStatus struct {
-	Run      *instanceRun             `json:"run,omitempty" yaml:"run,omitempty"`
-	Hold     string                   `json:"hold,omitempty" yaml:"hold,omitempty"`
-	Previous string                   `json:"previous,omitempty" yaml:"previous,omitempty"`
-	Profile  string                   `json:"profile"`
-	Version  string                   `json:"version"`
-	Plan     string                   `json:"plan"`
-	Config   string                   `json:"config"`
-	Services map[string]serviceStatus `json:"services"`
+	Verified  string                   `json:"verified_at,omitempty" yaml:"verified_at,omitempty"`
+	Structure map[string]string        `json:"-" yaml:"structure,omitempty"`
+	Run       *instanceRun             `json:"run,omitempty" yaml:"run,omitempty"`
+	Hold      string                   `json:"hold,omitempty" yaml:"hold,omitempty"`
+	Previous  string                   `json:"previous,omitempty" yaml:"previous,omitempty"`
+	Profile   string                   `json:"profile"`
+	Version   string                   `json:"version"`
+	Plan      string                   `json:"plan"`
+	Config    string                   `json:"config"`
+	Services  map[string]serviceStatus `json:"services"`
 }
 type serviceStatus struct {
 	Resource string `json:"resource"`

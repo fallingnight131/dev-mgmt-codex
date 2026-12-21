@@ -10,6 +10,7 @@ import (
 
 type commands map[string][]string
 type service struct {
+	Structure map[string][]string `json:"structure_files,omitempty" yaml:"structure_files,omitempty"`
 	Build     []string            `json:"build_inputs" yaml:"build_inputs"`
 	Paths     map[string][]string `json:"paths"`
 	Deps      []string            `json:"runtime_dependencies" yaml:"runtime_dependencies"`
@@ -52,10 +53,11 @@ type opsArgs struct {
 	Automatic bool   `json:"automatic"`
 }
 type trust struct {
-	Hash      string `json:"hash"`
-	At        string `json:"at"`
-	By        string `json:"by"`
-	Automatic bool   `json:"automatic"`
+	Parts     map[string]string `json:"-" yaml:"parts,omitempty"`
+	Hash      string            `json:"hash"`
+	At        string            `json:"at"`
+	By        string            `json:"by"`
+	Automatic bool              `json:"automatic"`
 }
 
 func (w *workspace) spec(name string) (opsSpec, error) {
@@ -91,6 +93,9 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 		for action, argv := range items {
 			if !slices.Contains(allowed, action) || len(argv) == 0 || strings.HasPrefix(argv[0], "-") {
 				return errors.New("请核对已注册的脚本名与动作")
+			}
+			if _, ok := x.Scripts[argv[0]]; ok {
+				continue
 			}
 			file, e := w.db("operations", "scripts", argv[0])
 			if e != nil {
@@ -179,6 +184,9 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 				return errors.New("路径应对应已登记构建输入")
 			}
 		}
+		if e := validateStructure(s); e != nil {
+			return e
+		}
 		x.Services[id] = s
 		x.Hosts[binding.Host] = env
 		for _, dep := range append(slices.Clone(s.Deps), s.BuildDeps...) {
@@ -209,7 +217,10 @@ func inspectOps(w *workspace, in opsArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return x, nil
+	return struct {
+		opsSpec
+		Review profileReview `json:"review"`
+	}{x, w.reviewProfile(x)}, nil
 }
 func trustOps(w *workspace, in opsArgs) (any, error) {
 	if e := w.require("primary", "operations"); e != nil {
@@ -225,7 +236,7 @@ func trustOps(w *workspace, in opsArgs) (any, error) {
 	if x.Hash != in.Hash {
 		return nil, errors.New("脚本、目标或方案已变更，请先审查 ops inspect")
 	}
-	a := trust{x.Hash, now(), w.Actor, in.Automatic}
+	a := trust{Hash: x.Hash, At: now(), By: w.Actor, Automatic: in.Automatic, Parts: x.parts()}
 	return a, w.save("local/trust/"+x.Profile+".yaml", a)
 }
 func (w *workspace) trusted(name string) (opsSpec, trust, error) {

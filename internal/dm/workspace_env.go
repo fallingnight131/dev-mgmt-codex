@@ -82,7 +82,7 @@ func (w *workspace) scopedEnv(profile, service, instance string) (map[string]str
 		}
 		env[dir.key] = p
 	}
-	for _, key := range []string{"TEMP", "TMP", "TMPDIR"} {
+	for _, key := range []string{"TEMP", "TMP", "TMPDIR", "GOTMPDIR"} {
 		env[key] = env["DEV_MGMT_TMP_DIR"]
 	}
 	return env, nil

@@ -222,7 +222,7 @@ const instructions = `
 
 本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml、.dev-mgmt/repositories.yaml 和 .dev-mgmt/conventions.yaml。核对工作区、仓库与模块规范原文及已确认的冲突选择，规范变化时重新核对，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
 
-项目运行、安装依赖和测试前，用 dev-mgmt workspace env 取得子进程路径。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储，用户明确指定外部输出时遵从该路径。不要把项目文件散落在盘符根目录或用户目录。
+需要核对当前任务时用 dev-mgmt status brief。启动服务直接用 ops route 分派运维，安装依赖、局部构建和测试用 dev-mgmt run --service 服务名 -- 程序 参数，特殊工具可用 workspace env。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储，用户明确指定外部输出时遵从该路径。不要把项目文件散落在盘符根目录或用户目录。
 
 新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时先建议归入未完结任务或另建任务，弹框确认后再处理。沿用项目已确认的提交规范。缺省用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
 <!-- /dev-mgmt:workspace -->
@@ -576,6 +576,9 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 	if err != nil {
 		return j, err
 	}
+	if err = w.rememberRoot(false); err != nil {
+		return j, err
+	}
 	return struct {
 		journal
 		Layout     []layoutItem `json:"layout_review"`
@@ -585,29 +588,19 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 	}{j, layout, completion(j, desktop.(Object), layout), desktop, "目录状态与桌面交接分别核实。按授权同步主工作会话标题，处理运维和旧会话，再用 init sessions 复核，未完成项必须报告。"}, w.save(journalFile, j)
 }
 
+// A status report is advisory. Keep a consistent snapshot of the registry,
+// but never hold workspace.lock across a survey of unrelated Git repositories.
 func status(w *workspace, _ empty) (any, error) {
-	result := Object{"root": w.Root, "session": w.Actor}
-	for field, file := range map[string]string{"sessions": sessionsFile, "preview": "state/preview.yaml", "acceptance": "state/acceptance.yaml", "initialization": journalFile, "selection": "operations/preview.yaml", "endpoints": endpointsFile, "instances": instancesFile} {
-		var obj Object
-		if err := optional(w.read(file, &obj)); err != nil {
-			return nil, err
-		}
-		result[field] = obj
-	}
-	if entries, err := w.pendingInstances(); err != nil {
-		result["recovery_error"] = err.Error()
-	} else {
-		result["pending_operations"] = keys(entries)
-	}
-	if a, err := w.acceptance(); err == nil && len(a.Queue) > 0 {
-		if next, err := w.nextAcceptance(a); err == nil {
-			result["acceptance_queue"] = next
-		}
-	}
-	c, err := w.catalog()
+	unlock, err := w.lock("workspace")
 	if err != nil {
 		return nil, err
 	}
+	result, c, err := w.statusSnapshot()
+	unlock()
+	if err != nil {
+		return nil, err
+	}
+	w.checkStatusPrompts(result)
 	repos := Object{}
 	for id, r := range c.Repos {
 		g, e := w.original(r, true)
@@ -640,32 +633,67 @@ func status(w *workspace, _ empty) (any, error) {
 		repos[id] = state
 	}
 	result["repositories"] = repos
+	return result, nil
+}
+
+func (w *workspace) statusSnapshot() (Object, catalog, error) {
+	var c catalog
+	if err := w.readConfig(); err != nil {
+		return nil, c, err
+	}
+	result := Object{"root": w.Root, "session": w.Actor}
+	if member(w) == nil {
+		if e := w.replayHooks(0); e != nil {
+			result["event_error"] = e.Error()
+		}
+	}
+	for field, file := range map[string]string{"sessions": sessionsFile, "preview": "state/preview.yaml", "acceptance": "state/acceptance.yaml", "initialization": journalFile, "selection": "operations/preview.yaml", "endpoints": endpointsFile, "instances": instancesFile} {
+		var obj Object
+		if err := optional(w.read(file, &obj)); err != nil {
+			return nil, c, err
+		}
+		result[field] = obj
+	}
+	if entries, err := w.pendingInstances(); err != nil {
+		result["recovery_error"] = err.Error()
+	} else {
+		result["pending_operations"] = keys(entries)
+	}
+	if a, err := w.acceptance(); err == nil && len(a.Queue) > 0 {
+		if next, err := w.nextAcceptance(a); err == nil {
+			result["acceptance_queue"] = next
+		}
+	}
+	c, err := w.catalog()
+	if err != nil {
+		return nil, c, err
+	}
 	result["conventions"], err = w.conventionStatus()
 	if err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	tasks, err := w.tasks()
 	if err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	result["tasks"] = tasks
 	if err := w.rotationStatus(result); err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	result["desktop"], err = initSessions(w, desktopInput{})
 	if err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	var j journal
 	if err = optional(w.read(journalFile, &j)); err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	layout, err := w.layoutReview(j)
 	if err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	result["layout_review"] = layout
 	w.figureStatus(result)
 	result["completion"] = completion(j, result["desktop"].(Object), layout)
-	return result, nil
+	return result, c, nil
 }
