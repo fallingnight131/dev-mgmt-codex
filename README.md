@@ -10,19 +10,19 @@
 
 [下载正式发行包](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) · [安装、升级与卸载](INSTALL.md)
 
-支持 Windows、macOS 和 Linux 的 x64 与 ARM64。按照 [Codex 个人插件布局](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually) 安装，用户只需 Git、解压工具和支持插件管理的 Codex，无需 Go。
+支持 Windows、macOS 和 Linux 的 x64 与 ARM64。发行包自带当前平台的程序，使用 [Codex 原生市场命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)安装。需要 Git、解压工具和支持插件管理的 Codex，无需安装 Go。
 
-1. 下载对应平台的 ZIP 和同版本 `SHA256SUMS`，核验后解压到空目录。**不要直接解压到用户主目录。**
-2. 将包内的 `.codex/plugins/dev-mgmt/` 放到 `~/.codex/plugins/dev-mgmt/`。将 `.agents/plugins/marketplace.json` 里的本插件条目合并到 `~/.agents/plugins/marketplace.json`。仅当个人清单不存在时才使用整份模板。
-3. Codex 会发现个人市场。运行以下命令。已有个人清单时将 `fallingnight-tools` 换成清单中的实际市场名。
+1. 先在源码仓库外用 `codex plugin marketplace list --json` 检查已有来源。已安装旧版的用户请看[升级与迁移](INSTALL.md#升级与迁移)。
+2. 下载对应平台的 ZIP 和同版本 `SHA256SUMS`，核验后将整包解压到稳定的专用目录。默认用现有 Codex 数据目录下的 `marketplaces/dev-mgmt-codex/`，也可以放到指定的其他磁盘。保留包内隐藏目录 `.agents/`。GitHub 源码包缺少可执行文件。
+3. 首次安装时，把下方占位符换成包含 `.agents/` 和 `plugins/` 的解压目录绝对路径。登记一次后保留这个目录。
 
 ```sh
-codex plugin marketplace list --json
-codex plugin add dev-mgmt@fallingnight-tools --json
-codex plugin list --marketplace fallingnight-tools --json
+codex plugin marketplace add "<发行包解压目录的绝对路径>" --json
+codex plugin add dev-mgmt@dev-mgmt-codex --json
+codex plugin list --marketplace dev-mgmt-codex --json
 ```
 
-升级旧版独立市场安装时先按[迁移步骤](INSTALL.md#从-v010-或-v011-独立市场迁移)核对原登记和备份。安装后在回执 `installedPath` 下运行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。重新加载后检查 `dev-mgmt:workspace`。安装与升级均不会初始化项目。
+在安装回执的 `installedPath` 下执行 `bin/dev-mgmt doctor`，Windows 使用 `bin/dev-mgmt.exe doctor`。刷新后检查 `dev-mgmt:workspace`。安装不会初始化项目，也无需创建或改写 `~/.agents/`。插件的安装缓存由 Codex 管理。
 
 想让 Codex 在收到「启动」时先提示交给运维，并自动累计完成轮次、提醒查图和暂存遗漏的图片，请在桌面端「设置 → Hooks」或输入框的钩子审核入口审核本插件的三个钩子。CLI 可用 `/hooks`。未信任时仍可主动使用技能和 CLI。[安装后的检查](INSTALL.md#审核可选的会话钩子)
 
@@ -229,7 +229,7 @@ go test ./internal/dm -count=1 -timeout=30m -run 'ProcessExit|ForcedTermination|
 
 ### 构建和验证原生插件
 
-开发仓库沿用 `plugins/dev-mgmt/` 和仓库市场清单。`go run ./cmd/release` 在 `dist/` 生成六个个人安装包和 `SHA256SUMS`，并在 `plugins/dev-mgmt/bin/` 写入当前平台的开发程序。构建器仅打包允许的文件，转换个人目录和清单路径，核对平台、版本、内容及执行权限。构建不会写入用户的插件目录或发布到远端。
+`go run ./cmd/release` 在 `dist/` 生成六个独立市场 ZIP 和 `SHA256SUMS`，并在 `plugins/dev-mgmt/bin/` 写入当前平台的开发程序。构建器只打包允许的文件，原样保留仓库市场清单和插件相对路径，核对平台、版本、内容及执行权限。构建不会写入用户的插件目录或发布到远端。
 
 正式发布前先构建，再设置环境变量 `DEV_MGMT_TEST_CODEX=1` 并运行以下测试。
 
@@ -237,7 +237,7 @@ go test ./internal/dm -count=1 -timeout=30m -run 'ProcessExit|ForcedTermination|
 go test ./cmd/release -run '^TestActualCodex$' -count=1 -v
 ```
 
-测试使用隔离的用户目录和 `CODEX_HOME`，分别验证空白个人清单与已有其他插件的清单，覆盖自动发现、重复安装、启用、缓存、图标、Skill、三个待审核的插件钩子、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
+测试使用隔离的用户目录和 `CODEX_HOME`，覆盖全新安装、已有个人市场和自定义目录，检查本地市场登记、重复安装、启用、缓存、图标、Skill、三个待审核的插件钩子、身份库、卸载和其他插件保留。复验已下载的同一发行包时，将 `DEV_MGMT_TEST_DIST` 指向 ZIP 和 `SHA256SUMS` 所在的绝对路径，并保留同次构建的本机程序用于比对。
 
 发布新版本时同步更新 CLI、插件清单和安装指南。用通过验证的提交创建版本标签，将六个 ZIP 和 `SHA256SUMS` 作为同一 GitHub Release 的附件。
 

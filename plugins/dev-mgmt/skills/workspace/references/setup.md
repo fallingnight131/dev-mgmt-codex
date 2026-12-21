@@ -68,6 +68,8 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 
 `identity list` 读取用户可复用身份库。已存在则复用。新身份用 `identity add`，同 ID 更新要另加 `replace: true`。绑定只作用于本项目，按操作临时指定的身份不改变绑定。
 
+首次保存身份时才创建 `<CODEX_HOME>/dev-mgmt/git-identities.yaml`，未设置 `CODEX_HOME` 时使用 `~/.codex` 作为 Codex 数据目录。显式设置的绝对目录 `DEV_MGMT_HOME` 优先。若只有旧库 `~/.dev-mgmt/git-identities.yaml` 则沿用原文件，两处都有时请用户指定 `DEV_MGMT_HOME`，不自动合并或覆盖。项目的 `.dev-mgmt/local/git-identities.yaml` 仅记录绑定。身份库不放入安装缓存。
+
 ```json
 {"id":"work","name":"Example Dev","email":"dev@example.invalid","confirm":true}
 ```

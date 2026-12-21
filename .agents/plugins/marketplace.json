@@ -1,7 +1,7 @@
 {
-  "name": "fallingnight-tools",
+  "name": "dev-mgmt-codex",
   "interface": {
-    "displayName": "Fallingnight 开发工具"
+    "displayName": "开发管理插件"
   },
   "plugins": [
     {

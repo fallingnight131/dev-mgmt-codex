@@ -16,10 +16,9 @@ import (
 )
 
 const (
-	marketName  = "fallingnight-tools"
+	marketName  = "dev-mgmt-codex"
 	catalogPath = ".agents/plugins/marketplace.json"
 	pluginDir   = "plugins/dev-mgmt/"
-	personalDir = ".codex/" + pluginDir
 	skillDir    = pluginDir + "skills/workspace/"
 )
 
@@ -66,75 +65,66 @@ func loadBundle(dir string) (bundle, error) {
 			return nil, err
 		}
 	}
-	var manifest struct{ Name, Version string }
+	var manifest struct {
+		Schema        string `json:"$schema"`
+		Name, Version string
+	}
 	if err := json.Unmarshal(files[pluginDir+"plugin.json"], &manifest); err != nil {
 		return nil, err
+	}
+	// Without the schema Codex can install a local plugin as version "local".
+	if manifest.Schema != "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" {
+		return nil, fmt.Errorf("unrecognized plugin manifest schema")
 	}
 	if manifest.Version != dm.Version || manifest.Name != "dev-mgmt" {
 		return nil, fmt.Errorf("plugin manifest must match dev-mgmt %s", dm.Version)
 	}
-	if _, err := personalCatalog(files[catalogPath]); err != nil {
+	if err := validateCatalog(files[catalogPath]); err != nil {
 		return nil, err
 	}
 	return files, nil
 }
 
-// Rewrite only the repository entry's path. Keep the publisher, policies,
-// display metadata and any future catalog fields intact.
-func personalCatalog(raw []byte) ([]byte, error) {
-	var catalog map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if !json.Valid(raw) || decoder.Decode(&catalog) != nil {
-		return nil, fmt.Errorf("invalid JSON in %s", catalogPath)
+// The release is a self-contained marketplace. Its catalog is relative to
+// the archive root, never to the user's home or the Codex install cache.
+func validateCatalog(raw []byte) error {
+	var catalog struct {
+		Name      string
+		Interface struct{ DisplayName string }
+		Plugins   []struct {
+			Name   string
+			Source struct{ Source, Path string }
+		}
 	}
-	entries, _ := catalog["plugins"].([]any)
-	if catalog["name"] != marketName || len(entries) != 1 {
-		return nil, fmt.Errorf("invalid marketplace in %s", catalogPath)
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		return fmt.Errorf("invalid JSON in %s: %w", catalogPath, err)
 	}
-	plugin, _ := entries[0].(map[string]any)
-	source, _ := plugin["source"].(map[string]any)
-	if plugin["name"] != "dev-mgmt" || source["source"] != "local" || source["path"] != "./plugins/dev-mgmt" {
-		return nil, fmt.Errorf("invalid local plugin in %s", catalogPath)
+	if catalog.Name != marketName || catalog.Interface.DisplayName == "" || len(catalog.Plugins) != 1 {
+		return fmt.Errorf("invalid marketplace in %s", catalogPath)
 	}
-	source["path"] = "./" + strings.TrimSuffix(personalDir, "/")
-	b, err := json.MarshalIndent(catalog, "", "  ")
-	return append(b, '\n'), err
+	plugin := catalog.Plugins[0]
+	if plugin.Name != "dev-mgmt" || plugin.Source.Source != "local" || plugin.Source.Path != "./"+strings.TrimSuffix(pluginDir, "/") {
+		return fmt.Errorf("invalid local plugin in %s", catalogPath)
+	}
+	return nil
 }
 
 func (p platform) binaryPath() string { return pluginDir + "bin/" + p.binary() }
 
-// The checkout retains its repo marketplace. The ZIP mirrors the personal
-// layout, with a template catalog for agents to merge into the user's catalog.
-func (p platform) personalFiles(files bundle, exe []byte) (bundle, error) {
+func (p platform) archiveFiles(files bundle, exe []byte) (bundle, error) {
+	if err := validateCatalog(files[catalogPath]); err != nil {
+		return nil, err
+	}
 	out := make(bundle, len(bundlePaths)+1)
 	for _, name := range bundlePaths {
-		data := files[name]
-		switch name {
-		case catalogPath:
-			var err error
-			data, err = personalCatalog(data)
-			if err != nil {
-				return nil, err
-			}
-		case "README.md":
-			for _, prefix := range []string{`src="`, "]("} {
-				data = bytes.ReplaceAll(data, []byte(prefix+pluginDir), []byte(prefix+personalDir))
-			}
-		}
-		if sub, ok := strings.CutPrefix(name, pluginDir); ok {
-			name = personalDir + sub
-		}
-		out[name] = data
+		out[name] = files[name]
 	}
-	out[p.personalBinaryPath()] = exe
+	out[p.binaryPath()] = exe
 	return out, nil
 }
 
-func (p platform) personalBinaryPath() string { return personalDir + "bin/" + p.binary() }
-
 func (p platform) archive(files bundle, exe []byte) ([]byte, error) {
-	entries, err := p.personalFiles(files, exe)
+	entries, err := p.archiveFiles(files, exe)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +132,7 @@ func (p platform) archive(files bundle, exe []byte) ([]byte, error) {
 	z := zip.NewWriter(&buffer)
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
 		mode := os.FileMode(0644)
-		if name == p.personalBinaryPath() {
+		if name == p.binaryPath() {
 			mode = 0755
 		}
 		if err := add(z, name, entries[name], mode); err != nil {
@@ -162,14 +152,14 @@ func (p platform) checkArchive(blob []byte, files bundle, exe []byte) error {
 	if err != nil {
 		return err
 	}
-	want, err := p.personalFiles(files, exe)
+	want, err := p.archiveFiles(files, exe)
 	if err != nil {
 		return err
 	}
 	for _, entry := range z.File {
 		data := want[entry.Name]
 		mode := fs.FileMode(0644)
-		if entry.Name == p.personalBinaryPath() {
+		if entry.Name == p.binaryPath() {
 			mode = 0755
 		}
 		if len(data) == 0 || entry.Mode() != mode || entry.UncompressedSize64 != uint64(len(data)) {

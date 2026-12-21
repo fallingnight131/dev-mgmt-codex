@@ -39,10 +39,11 @@ func TestBundleInputs(t *testing.T) {
 		t.Fatalf("unexpected bundle contents (%d files)", len(files))
 	}
 	for _, tc := range []struct{ name, before, after string }{
-		{catalogPath, "fallingnight-tools", "other"},
+		{catalogPath, marketName, "other"},
 		{catalogPath, "./plugins/dev-mgmt", "../outside"},
 		{catalogPath, "\"local\"", "\"git\""},
 		{catalogPath, "{", ""},
+		{pluginDir + "plugin.json", "$schema", "wrongKey"},
 		{pluginDir + "plugin.json", "dev-mgmt", "other"},
 		{pluginDir + "plugin.json", "{", ""},
 		{skillDir + "assets/icon.svg", string(src[skillDir+"assets/icon.svg"]), ""},
@@ -67,17 +68,21 @@ func TestBundleInputs(t *testing.T) {
 	}
 }
 
-func TestPersonalCatalog(t *testing.T) {
-	raw := []byte(`{"name":"fallingnight-tools","interface":{"displayName":"./plugins/dev-mgmt"},"plugins":[{"name":"dev-mgmt","source":{"source":"local","path":"./plugins/dev-mgmt"},"extra":8912345678912345678}]}`)
-	out, err := personalCatalog(raw)
+func TestMarketplaceCatalog(t *testing.T) {
+	raw := []byte(`{"name":"dev-mgmt-codex","interface":{"displayName":"Custom title"},"plugins":[{"name":"dev-mgmt","source":{"source":"local","path":"./plugins/dev-mgmt"},"extra":8912345678912345678}]}`)
+	p := platform{"linux", "arm64"}
+	files := sourceBundle(t)
+	files[catalogPath] = raw
+	out, err := p.archiveFiles(files, []byte("binary"))
 	must(t, err)
-	for _, want := range []string{`"displayName": "./plugins/dev-mgmt"`, `"path": "./.codex/plugins/dev-mgmt"`, `"extra": 8912345678912345678`} {
-		if !bytes.Contains(out, []byte(want)) {
-			t.Fatalf("changed catalog metadata or path: %s", out)
-		}
+	if !bytes.Equal(out[catalogPath], raw) {
+		t.Fatal("release rewrote marketplace metadata")
 	}
-	for _, malformed := range []string{`{}`, `null`, `{"name":"fallingnight-tools","plugins":[null]}`, string(raw) + "{}", strings.Replace(string(raw), "local", "url", 1)} {
-		if _, err := personalCatalog([]byte(malformed)); err == nil {
+	for _, malformed := range []string{`{}`, `null`, `{"name":"dev-mgmt-codex","plugins":[null]}`, string(raw) + "{}",
+		strings.Replace(string(raw), "local", "url", 1), strings.Replace(string(raw), "Custom title", "", 1),
+		strings.Replace(string(raw), "./plugins/", "./.codex/plugins/", 1), strings.Replace(string(raw), "}]}", "}, null]}", 1)} {
+		files[catalogPath] = []byte(malformed)
+		if _, err := p.archive(files, nil); err == nil {
 			t.Fatal("accepted invalid catalog")
 		}
 	}
@@ -101,11 +106,11 @@ func TestNativeArchive(t *testing.T) {
 			}
 			reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 			must(t, err)
-			name := ".codex/plugins/dev-mgmt/bin/dev-mgmt"
+			name := "plugins/dev-mgmt/bin/dev-mgmt"
 			if sys == "windows" {
 				name += ".exe"
 			}
-			for _, required := range []string{".agents/plugins/marketplace.json", ".codex/plugins/dev-mgmt/plugin.json", ".codex/plugins/dev-mgmt/skills/workspace/SKILL.md", name} {
+			for _, required := range []string{".agents/plugins/marketplace.json", "plugins/dev-mgmt/plugin.json", "plugins/dev-mgmt/skills/workspace/SKILL.md", name} {
 				r, err := reader.Open(required)
 				must(t, err)
 				must(t, r.Close())
@@ -113,23 +118,24 @@ func TestNativeArchive(t *testing.T) {
 			manifest, err := reader.Open(catalogPath)
 			must(t, err)
 			var cat struct {
-				Name    string
-				Plugins []struct {
+				Name      string
+				Interface struct{ DisplayName string }
+				Plugins   []struct {
 					Name   string
 					Source struct{ Source, Path string }
 				}
 			}
 			must(t, json.NewDecoder(manifest).Decode(&cat))
 			must(t, manifest.Close())
-			if cat.Name != "fallingnight-tools" || len(cat.Plugins) != 1 || cat.Plugins[0].Name != "dev-mgmt" ||
-				cat.Plugins[0].Source.Source != "local" || cat.Plugins[0].Source.Path != "./.codex/plugins/dev-mgmt" {
-				t.Fatal("incorrect personal marketplace template")
+			if cat.Name != "dev-mgmt-codex" || cat.Interface.DisplayName != "开发管理插件" || len(cat.Plugins) != 1 || cat.Plugins[0].Name != "dev-mgmt" ||
+				cat.Plugins[0].Source.Source != "local" || cat.Plugins[0].Source.Path != "./plugins/dev-mgmt" {
+				t.Fatal("incorrect standalone marketplace")
 			}
 			if len(reader.File) != len(bundlePaths)+1 || !bytes.Contains(files[catalogPath], []byte(`"./plugins/dev-mgmt"`)) {
 				t.Fatal("wrong archive size or modified repo catalog")
 			}
 			for _, f := range reader.File {
-				if strings.HasPrefix(f.Name, "plugins/") || f.Name == ".env" || strings.HasPrefix(f.Name, "scripts/") || (f.Name != name && f.Mode()&0111 != 0) || f.Name == name && f.Mode()&0111 == 0 {
+				if strings.HasPrefix(f.Name, ".codex/") || f.Name == ".env" || strings.HasPrefix(f.Name, "scripts/") || (f.Name != name && f.Mode()&0111 != 0) || f.Name == name && f.Mode()&0111 == 0 {
 					t.Fatalf("unexpected entry or mode %s", f.Name)
 				}
 			}
@@ -147,18 +153,18 @@ func TestRejectInvalidArchive(t *testing.T) {
 	if p.checkArchive([]byte("invalid zip"), files, exe) == nil {
 		t.Fatal("accepted invalid archive")
 	}
-	entries, err := p.personalFiles(files, exe)
+	entries, err := p.archiveFiles(files, exe)
 	must(t, err)
-	for _, test := range []string{"missing", "duplicate", "changed", "mode", "unexpected", "repo catalog"} {
+	for _, test := range []string{"missing", "duplicate", "changed", "mode", "unexpected", "personal catalog"} {
 		t.Run(test, func(t *testing.T) {
 			var buf bytes.Buffer
 			z := zip.NewWriter(&buf)
 			for name, data := range entries {
-				if name == p.personalBinaryPath() || name == catalogPath && test == "missing" {
+				if name == p.binaryPath() || name == catalogPath && test == "missing" {
 					continue
 				}
-				if name == catalogPath && test == "repo catalog" {
-					data = files[name]
+				if name == catalogPath && test == "personal catalog" {
+					data = bytes.Replace(files[name], []byte("./plugins/dev-mgmt"), []byte("./.codex/plugins/dev-mgmt"), 1)
 				}
 				must(t, add(z, name, data, 0644))
 			}
@@ -174,7 +180,7 @@ func TestRejectInvalidArchive(t *testing.T) {
 			case "unexpected":
 				must(t, add(z, "outside.txt", exe, 0644))
 			}
-			must(t, add(z, p.personalBinaryPath(), data, mode))
+			must(t, add(z, p.binaryPath(), data, mode))
 			must(t, z.Close())
 			if p.checkArchive(buf.Bytes(), files, exe) == nil {
 				t.Fatal("accepted bad archive")

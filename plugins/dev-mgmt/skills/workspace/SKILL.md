@@ -5,7 +5,7 @@ description: 使用 dev-mgmt 初始化、接入或整理项目。已接管的项
 
 # 开发管理
 
-先确定 Codex 项目的主要文件夹和当前会话 ID。以下路径都相对本文件所在目录。使用 `../../bin/dev-mgmt`，Windows 使用 `../../bin/dev-mgmt.exe`。若程序缺失或版本与插件清单不符，先核对个人清单、`~/.codex/plugins/dev-mgmt/` 和发行包，再按仓库的 INSTALL.md 恢复原生安装。不要借用其他项目的程序或直接修补 Codex 缓存。无需 MCP。
+先确定 Codex 项目的主要文件夹和当前会话 ID。以下路径都相对本文件所在目录。使用 `../../bin/dev-mgmt`，Windows 使用 `../../bin/dev-mgmt.exe`。若程序缺失或版本与插件清单不符，先用 `codex plugin marketplace list --json` 核对已登记的来源及其发行包，按 INSTALL.md 恢复原生安装。不要在主目录创建个人清单、借用其他项目的程序或直接修补 Codex 缓存。无需 MCP。
 
 ## 先判断谁来执行
 

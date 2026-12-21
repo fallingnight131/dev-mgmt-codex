@@ -91,6 +91,7 @@ func TestIdentityOverridesAndStorage(t *testing.T) {
 	_, e = identityPath()
 	wantError(t, e, "目录")
 	t.Setenv("DEV_MGMT_HOME", "")
+	t.Setenv("CODEX_HOME", "")
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
 	_, e = identityPath()
@@ -100,10 +101,93 @@ func TestIdentityOverridesAndStorage(t *testing.T) {
 	t.Setenv("USERPROFILE", profile)
 	path, e := identityPath()
 	must(t, e)
-	if path != filepath.Join(profile, meta, "git-identities.yaml") {
+	if path != filepath.Join(profile, ".codex", "dev-mgmt", "git-identities.yaml") {
 		t.Fatal("wrong personal library path")
 	}
 }
+
+func TestIdentityLibraryLocations(t *testing.T) {
+	profile := t.TempDir()
+	t.Setenv("HOME", profile)
+	t.Setenv("USERPROFILE", profile)
+	t.Setenv("DEV_MGMT_HOME", "")
+	t.Setenv("CODEX_HOME", "")
+	const file = "git-identities.yaml"
+	old := filepath.Join(profile, meta, file)
+	current := filepath.Join(profile, ".codex", "dev-mgmt", file)
+	in := addPerson{ID: "team", identity: identity{"Test", "team@example.invalid"}, Confirm: true}
+	_, err := loadLibrary()
+	must(t, err)
+	if exists(filepath.Dir(current)) || exists(filepath.Dir(old)) {
+		t.Fatal("reading an empty library created a directory")
+	}
+	_, err = addIdentity(nil, in)
+	must(t, err)
+	if !exists(current) || exists(filepath.Dir(old)) {
+		t.Fatal("unexpected personal directory")
+	}
+	// Simulate an earlier install, then open it from a new version.
+	before := content(t, current)
+	must(t, os.MkdirAll(filepath.Dir(old), 0700))
+	must(t, os.Rename(current, old))
+	got, err := lookup(in.ID)
+	must(t, err)
+	if got != in.identity || exists(current) || content(t, old) != before {
+		t.Fatal("lost or changed legacy identity")
+	}
+	in.ID = "another"
+	_, err = addIdentity(nil, in)
+	must(t, err)
+	updated := content(t, old)
+	if exists(current) || updated == before {
+		t.Fatal("write split the existing identity library")
+	}
+	write(t, current, before)
+	_, err = addIdentity(nil, in)
+	wantError(t, err, "DEV_MGMT_HOME")
+	if content(t, old) != updated || content(t, current) != before {
+		t.Fatal("ambiguous identity stores were changed")
+	}
+	t.Setenv("DEV_MGMT_HOME", filepath.Dir(current))
+	_, err = lookup(in.ID)
+	wantError(t, err, "未选择")
+	t.Setenv("DEV_MGMT_HOME", filepath.Dir(old))
+	_, err = lookup(in.ID)
+	must(t, err)
+}
+
+func TestIdentityCustomCodexHome(t *testing.T) {
+	profile, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", profile)
+	t.Setenv("USERPROFILE", profile)
+	t.Setenv("DEV_MGMT_HOME", "")
+	t.Setenv("CODEX_HOME", root)
+	p, err := identityPath()
+	must(t, err)
+	if p != filepath.Join(root, "dev-mgmt", "git-identities.yaml") {
+		t.Fatal("ignored Codex home")
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	if withNoHome, err := identityPath(); err != nil || withNoHome != p {
+		t.Fatal("an explicit Codex home should work without a home directory")
+	}
+	t.Setenv("CODEX_HOME", "relative")
+	_, err = identityPath()
+	wantError(t, err, "绝对路径")
+	write(t, p, "data")
+	t.Setenv("CODEX_HOME", p)
+	_, err = identityPath()
+	wantError(t, err, "目录")
+	t.Setenv("CODEX_HOME", root)
+	t.Setenv("DEV_MGMT_HOME", filepath.Join(profile, "external"))
+	p, err = identityPath()
+	must(t, err)
+	if p != filepath.Join(profile, "external", "git-identities.yaml") {
+		t.Fatal("ignored explicit DEV_MGMT_HOME")
+	}
+}
+
 func TestGitRefAndEnvironmentSafety(t *testing.T) {
 	s := lab(t)
 	p := s.repo("web", "main")

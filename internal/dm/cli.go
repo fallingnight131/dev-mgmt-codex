@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const Version = "0.3.0"
+const Version = "0.3.1"
 
 type Object = map[string]any
 type empty struct{}

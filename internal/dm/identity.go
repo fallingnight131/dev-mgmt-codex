@@ -47,30 +47,57 @@ func (i identity) verify(g git) error {
 	}
 	return nil
 }
+
+// The library outlives a marketplace upgrade. Never put it in a versioned
+// plugin directory, or create a second library when an older one exists.
 func identityPath() (string, error) {
-	path := os.Getenv("DEV_MGMT_HOME")
-	if path == "" {
-		h, err := os.UserHomeDir()
+	const file = "git-identities.yaml"
+	if dir := os.Getenv("DEV_MGMT_HOME"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", errors.New("DEV_MGMT_HOME 需要绝对路径")
+		}
+		if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+			return "", errors.New("无效身份库目录")
+		}
+		return within(dir, file)
+	}
+	home, err := os.UserHomeDir()
+	root := os.Getenv("CODEX_HOME")
+	if root == "" {
 		if err != nil {
 			return "", err
 		}
-		path = filepath.Join(h, meta)
+		root = filepath.Join(home, ".codex")
 	}
-	if !filepath.IsAbs(path) {
-		return "", errors.New("DEV_MGMT_HOME 需要绝对路径")
+	if !filepath.IsAbs(root) {
+		return "", errors.New("CODEX_HOME 需要绝对路径")
 	}
-	if info, err := os.Lstat(path); err == nil && !info.IsDir() {
-		return "", errors.New("无效身份库目录")
+	if info, e := os.Lstat(root); e == nil && !info.IsDir() {
+		return "", errors.New("无效 Codex 目录")
 	}
-	return within(path, "git-identities.yaml")
+	path, err := within(root, "dev-mgmt", file)
+	if err != nil || home == "" {
+		return path, err
+	}
+	legacy, err := within(home, meta, file)
+	if err != nil || !exists(legacy) {
+		return path, err
+	}
+	if exists(path) {
+		return "", errors.New("发现新旧两份 Git 身份库，请用 DEV_MGMT_HOME 指定要使用的目录")
+	}
+	return legacy, nil
 }
 func loadLibrary() (library, error) {
 	p, err := identityPath()
 	if err != nil {
 		return library{}, err
 	}
+	return readLibrary(p)
+}
+func readLibrary(p string) (library, error) {
 	l := library{}
-	err = optional(readYAML(p, &l))
+	err := optional(readYAML(p, &l))
 	if l.Identities == nil {
 		l.Identities = map[string]identity{}
 	}
@@ -103,7 +130,7 @@ func addIdentity(_ *workspace, a addPerson) (any, error) {
 		return nil, err
 	}
 	defer unlock()
-	l, err := loadLibrary()
+	l, err := readLibrary(p)
 	if err != nil {
 		return nil, err
 	}
