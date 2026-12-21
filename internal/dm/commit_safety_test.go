@@ -9,7 +9,7 @@ import (
 )
 
 func commitRequest() commitArgs {
-	return commitArgs{ID: "1", Repo: "web", Title: "fix(web): 核对正文", Body: "仅提交选择的文件", Verification: "已检查", Files: []string{"main.txt"}}
+	return commitArgs{ID: "1", Repo: "web", Title: "fix(web): 核对正文", Body: "仅提交选择的文件", Verification: "已核对正文中的差异符合预期", Files: []string{"main.txt"}}
 }
 func TestCommitRefusals(t *testing.T) {
 	s := lab(t)
@@ -35,6 +35,7 @@ func TestCommitRefusals(t *testing.T) {
 	_, _, e = w.writer("1", "web", "")
 	wantError(t, e, "恢复")
 	must(t, w.save(name, recovery{Phase: "verified"}))
+	in.Review = textCommitReview(t, w, in.ID, in.Repo, "main.txt", false)
 	for _, bad := range []func(*commitArgs){
 		func(a *commitArgs) { a.Staged = true }, func(a *commitArgs) { a.Title = "invalid" },
 		func(a *commitArgs) { a.Title, a.Language = "fix(web): English", "zh-CN" }, func(a *commitArgs) { a.Verification = "" },
@@ -57,6 +58,7 @@ func TestCommitRefusals(t *testing.T) {
 	write(t, filepath.Join(p, "main.txt"), "modified")
 	in.Title = "custom"
 	in.Body = ""
+	in.Review = textCommitReview(t, w, in.ID, in.Repo, "main.txt", false)
 	_, e = gitCommit(w, in)
 	must(t, e)
 	for _, tc := range []struct {
@@ -135,6 +137,7 @@ func TestPostCommitFailures(t *testing.T) {
 		t.Run(tc.op, func(t *testing.T) {
 			in := commitRequest()
 			write(t, filepath.Join(p, "main.txt"), tc.op)
+			in.Review = textCommitReview(t, w, in.ID, in.Repo, "main.txt", false)
 			plan, e := gitCommit(w, in)
 			must(t, e)
 			in.Plan = plan.(Object)["plan"].(string)

@@ -48,9 +48,10 @@ type config struct {
 		Uncommitted bool `yaml:"include_uncommitted"`
 	}
 	Commit struct {
-		Language string
-		Format   string
-		Body     bool `yaml:"require_body"`
+		Language     string
+		Format       string
+		Body         bool `yaml:"require_body"`
+		commitPolicy `yaml:",inline"`
 	}
 	Acceptance struct {
 		Max         int  `yaml:"max_concurrency"`

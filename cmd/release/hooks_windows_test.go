@@ -90,6 +90,12 @@ func TestWindowsHookCommands(t *testing.T) {
 			if reply := hook("UserPromptSubmit", "turn", "启动"); !strings.Contains(reply, "运维") || !strings.Contains(reply, "ops route") {
 				t.Fatal(reply)
 			}
+			if reply := hook("UserPromptSubmit", "review", "提交一下当前代码"); !strings.Contains(reply, "git precommit") || !strings.Contains(reply, "拆分") {
+				t.Fatal(reply)
+			}
+			if reply := hook("UserPromptSubmit", "check", "只看未提交的改动，先不要提交"); strings.Contains(reply, "git precommit") {
+				t.Fatal(reply)
+			}
 			hook("PostCompact", "turn", "")
 			hook("Stop", "turn", "")
 			usage := cli("rotation check", map[string]any{})["usage"].(map[string]any)

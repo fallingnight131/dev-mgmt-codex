@@ -24,9 +24,13 @@ func settingValue(setting, value string) (any, error) {
 		if value == "conventional" || value == "custom" {
 			return value, nil
 		}
-	case "commit.require_body":
+	case "commit.require_body", "commit.cleanup_before_commit", "commit.verify_before_commit":
 		if value == "true" || value == "false" {
 			return value == "true", nil
+		}
+	case "commit.split_strategy":
+		if value == "auto" || value == "single" {
+			return value, nil
 		}
 	case "base", "delivery.target_branch":
 		if !strings.ContainsAny(value, " \t\r\n") && !strings.HasPrefix(value, "-") {
@@ -40,6 +44,9 @@ func (p *initReview) addOverrideQuestions(id string, r repository, defaults conf
 	for _, pair := range []struct{ setting, fallback string }{
 		{"git.sync_strategy", defaults.Git.Sync}, {"commit.language", defaults.Commit.Language},
 		{"commit.format", defaults.Commit.Format}, {"commit.require_body", strconv.FormatBool(defaults.Commit.Body)},
+		{"commit.cleanup_before_commit", strconv.FormatBool(defaults.Commit.Cleanup)},
+		{"commit.verify_before_commit", strconv.FormatBool(defaults.Commit.Verify)},
+		{"commit.split_strategy", defaults.Commit.Split},
 	} {
 		section, key, _ := strings.Cut(pair.setting, ".")
 		current, ok := r.Overrides[section][key]

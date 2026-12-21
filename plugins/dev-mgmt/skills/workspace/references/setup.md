@@ -48,7 +48,7 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 1. 核对 `sources` 列出的规范原文和适用范围，包括项目、仓库和模块的 `AGENTS.md`、`AGENTS.override.md`、`CONTRIBUTING.md`、开发文档、构建及交付约定。手工补查自动扫描深度之外的规则。额外的工作区内 Markdown 路径可列在 `rules` 中。核对已有 `.workspace/` 的职责，不批量导入其内容，不复制凭据。
 2. Agent 负责理解自然语言并对照项目规范、仓库覆盖、现有配置和插件默认值。项目规则明确且无冲突时沿用，缺项用默认值。发现同一范围内要求不一致时，把每个冲突列入 `conflicts`，提供唯一 `id`、`subject`、依据文件 `sources` 和至少两个不同的 `options`。一次只问一个决定。下层规则的正常细化不重复提问。禁止以用户选择覆盖系统约束、工具权限或数据保护。
 3. 带选定的 `mode`、最终 `catalog`、迁移清单和冲突项重跑 `init plan`。CLI 也会检查非主分支和仓库同步、提交配置与项目默认值间的差异。读取输出的完整 `conflicts`，按 `id` 对应弹框问题，逐项列清规则来源、各选项后果和推荐理由。多题可放在同一组弹框中，每题都需要独立答案。若用户输入其他值，把新值加入允许的选项重新计划，核对新的影响后确认。
-4. 选项原值写入 `answers`。`setting` 可配合 `repo` 指定 `git.sync_strategy`（`merge` 或 `rebase`）、`commit.language`、`commit.format`（`conventional` 或 `custom`）、`commit.require_body`（字符串 `true` 或 `false`）、`base`、`delivery.target_branch`。这些裁决写入所选仓库配置。其他文字约定省略 `setting`，由 Agent 按保存的裁决执行。不得把选项文本当命令执行。
+4. 选项原值写入 `answers`。`setting` 可配合 `repo` 指定 `git.sync_strategy`（`merge` 或 `rebase`）、`commit.language`、`commit.format`（`conventional` 或 `custom`）、`commit.require_body`、`commit.cleanup_before_commit`、`commit.verify_before_commit`（三项均用字符串 `true` 或 `false`）、`commit.split_strategy`（`auto` 或 `single`）、`base`、`delivery.target_branch`。这些裁决写入所选仓库配置。其他文字约定省略 `setting`，由 Agent 按保存的裁决执行。不得把选项文本当命令执行。
 5. 遇到 `branch:<仓库ID>` 时按返回顺序展示。清洁的非主分支可选 `switch_primary`（确认无待办后切回主分支）、`adopt`（登记为待接管任务）、`defer`（暂缓交接）。有未提交改动、游离 HEAD 或未出生分支均不提供直接切换。主分支有未提交改动也要确认。核对尚未推送的提交。选择 `adopt` 后继续核对任务范围和正式交接，不能停在登记步骤。
 6. 碰到 `INIT_MOVE_CONFLICT`，先展示更换迁移目标的方案，再展示保留原位。更新清单和登记路径后重新计划，绝不覆盖目标。规则存疑、答案缺失、用户跳过、取消或超时，保留现场，不执行未授权的动作。
 

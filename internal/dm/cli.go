@@ -84,6 +84,7 @@ var actions = map[string]handler{
 	"git bind":            command(bindRemote),
 	"git commit":          command(gitCommit),
 	"git fetch":           command(gitFetch),
+	"git precommit":       command(precommit),
 	"git push":            command(gitPush),
 	"git review":          command(recordReview),
 	"git sync":            command(gitSync),

@@ -86,6 +86,9 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 			}
 		}
 	}
+	if mentionsCommitRequest(a.Prompt) {
+		hint = strings.TrimSpace(hint + " " + commitHint)
+	}
 	if w.readConfig() != nil {
 		return hint
 	}

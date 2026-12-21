@@ -29,7 +29,7 @@ type group struct{ name, scope string }
 var risks = []group{
 	{"项目迁移、仓库检查与主分支切换", "init init_review init_choices init_root init_relocate init_references init_layout rename_* conventions repo"},
 	{"未提交改动保护与恢复", "boundary preserve"},
-	{"Git 提交、同步和推送", "commit sync delivery"},
+	{"Git 提交、同步和推送", "commit commit_* sync delivery"},
 	{"任务接管、工作树创建和交接", "tasks task_plan parking.reserveTask,prerequisite handover.experimentCreate"},
 	{"会话交接、消息回执和历史归档", "sessions init_sessions handover.transfer,historySession"},
 	{"会话轮换、写入权切换与运维分派", "rotation_* ops_route"},

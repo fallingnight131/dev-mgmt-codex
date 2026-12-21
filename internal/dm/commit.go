@@ -10,17 +10,18 @@ import (
 )
 
 type commitArgs struct {
-	ID           string   `json:"id"`
-	Repo         string   `json:"repo"`
-	Identity     string   `json:"identity"`
-	Language     string   `json:"language,omitempty"`
-	Files        []string `json:"files"`
-	Staged       bool     `json:"staged"`
-	Title        string   `json:"title"`
-	Body         string   `json:"body"`
-	Verification string   `json:"verification"`
-	Plan         string   `json:"plan"`
-	Confirm      bool     `json:"confirm"`
+	ID           string       `json:"id"`
+	Repo         string       `json:"repo"`
+	Identity     string       `json:"identity"`
+	Language     string       `json:"language,omitempty"`
+	Files        []string     `json:"files"`
+	Staged       bool         `json:"staged"`
+	Title        string       `json:"title"`
+	Body         string       `json:"body"`
+	Verification string       `json:"verification"`
+	Review       commitReview `json:"review"`
+	Plan         string       `json:"plan"`
+	Confirm      bool         `json:"confirm"`
 }
 
 var conventional = regexp.MustCompile(`^[a-z][a-z0-9-]*\([a-zA-Z0-9_./-]*[a-zA-Z][a-zA-Z0-9_./-]*\)!?: \S[^\r\n]*$`)
@@ -85,7 +86,7 @@ func (g git) intendedFiles(head string) ([]string, string, error) {
 			return nil, "", e
 		}
 		if secret.Match(blob) {
-			return nil, "", fmt.Errorf("暂存内容含疑似秘密 %s", name)
+			return nil, "", fmt.Errorf("暂存内容含疑似秘密 %s，请脱敏核对来源与基线，保留有效断言，不得改写夹具规避检查", name)
 		}
 	}
 	current, e := g.rev("HEAD")
@@ -126,11 +127,36 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 	if strings.HasPrefix(strings.ToLower(lang), "zh") && (!chinese.MatchString(in.Title) || strings.TrimSpace(in.Body) != "" && !chinese.MatchString(in.Body)) {
 		return nil, errors.New("当前提交语言为中文")
 	}
-	if in.Verification == "" || safeObject(in) != nil {
-		return nil, errors.New("请提供脱敏的提交信息与验证说明")
+	policy, e := w.commitChecks(r)
+	if e != nil {
+		return nil, e
+	}
+	if in.Review.Scope == "" {
+		return nil, errors.New("PRECOMMIT_REQUIRED 请先运行 git precommit，检查无用改动、逐项审查测试并按意图规划提交，传入 review")
+	}
+	if safeObject(in) != nil || policy.Verify && !reviewDetail(in.Verification) {
+		return nil, errors.New("请提供脱敏的提交信息与具体验证项目、结果或未验证原因")
 	}
 	head, e := g.rev("HEAD")
 	if e != nil {
+		return nil, e
+	}
+	// Require the semantic review before preparing an index or inspecting
+	// candidate blobs. A secret warning must not replace the test review.
+	branch := t.Repos[in.Repo].Branch
+	v, e := g.commitInventory(precommitArgs{in.ID, in.Repo}, head, branch, policy)
+	if e != nil {
+		return nil, e
+	}
+	requested := slices.Clone(in.Files)
+	if in.Staged {
+		for name, f := range v.Changes {
+			if f.Index != "" {
+				requested = append(requested, name)
+			}
+		}
+	}
+	if e = v.validate(in.Review, requested, in.Staged); e != nil {
 		return nil, e
 	}
 	originalIndex, e := g.run("write-tree")
@@ -197,14 +223,16 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if !in.Staged {
-		for _, name := range files {
-			if !slices.Contains(in.Files, name) {
-				return nil, errors.New("提交路径已变化")
-			}
-		}
+	slices.Sort(requested)
+	slices.Sort(files)
+	if !slices.Equal(files, requested) {
+		return nil, errors.New("提交路径已变化，请重新运行 git precommit")
 	}
-	result := Object{"task": t.ID, "repo": in.Repo, "branch": t.Repos[in.Repo].Branch, "base": head, "index": originalIndex, "tree": tree, "identity": g.who, "language": lang, "title": in.Title, "body": in.Body, "files": files, "verification": in.Verification, "staged": in.Staged}
+	result := Object{
+		"task": t.ID, "repo": in.Repo, "branch": branch, "base": head, "index": originalIndex, "tree": tree,
+		"identity": g.who, "language": lang, "title": in.Title, "body": in.Body, "files": files, "staged": in.Staged,
+		"verification": in.Verification, "review": in.Review, "policy": policy,
+	}
 	plan := fingerprint(result)
 	result["plan"] = plan
 	if !in.Confirm {

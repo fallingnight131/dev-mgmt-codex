@@ -29,6 +29,7 @@ func TestCommitUserLanguage(t *testing.T) {
 	} {
 		write(t, filepath.Join(dir, "main.txt"), tc.body)
 		in.Title, in.Body, in.Confirm = tc.title, tc.body, false
+		in.Review = textCommitReview(t, w, in.ID, in.Repo, "main.txt", false)
 		preview, e := gitCommit(w, in)
 		must(t, e)
 		if preview.(Object)["language"] != "user" {
@@ -48,6 +49,7 @@ func TestCommitUserLanguage(t *testing.T) {
 	_, err := gitCommit(w, in)
 	wantError(t, err, "中文")
 	in.Language = "en-US"
+	in.Review = textCommitReview(t, w, in.ID, in.Repo, "main.txt", false)
 	plan, err := gitCommit(w, in)
 	must(t, err)
 	in.Confirm, in.Plan = true, plan.(Object)["plan"].(string)
