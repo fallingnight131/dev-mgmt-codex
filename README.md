@@ -24,7 +24,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 首次安装、重装及升级后，从安装回执的 `installedPath` 调用 `bin/dev-mgmt doctor hooks`，Windows 使用 `bin/dev-mgmt.exe doctor hooks`。核对版本、`dev-mgmt:workspace` 和 `data.hooks`，将审核结果告诉用户。旧版仅支持 `doctor` 时按[安装后的检查](INSTALL.md#审核可选的会话钩子)核实。安装不会初始化项目，也无需创建或改写 `~/.agents/`。插件缓存由 Codex 管理。
 
-**新装或更新时可能需要审核 Hooks。** 对待审核的项目，在 Codex「设置 → Hooks」或 CLI 的 `/hooks` 核对 `dev-mgmt@dev-mgmt-codex` 的来源和命令，自行决定是否信任。未信任的钩子不会执行，对应的运维与轮换提醒、轮次和压缩统计或图册收件会受影响。技能和 CLI 仍可手动使用。已信任的项无需重复操作，主动禁用的项保持禁用。
+**新装或更新时可能需要审核 Hooks。** 对待审核的项目，在 Codex「设置 → Hooks」或 CLI 的 `/hooks` 核对 `dev-mgmt@dev-mgmt-codex` 的来源和命令，自行决定是否信任。未信任的钩子不会执行，对应的提交审查提示、运维分派、轮换提醒、轮次及压缩统计或图册收件会受影响。技能和 CLI 仍可手动使用。已信任的项无需重复操作，主动禁用的项保持禁用。
 
 [接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
@@ -89,7 +89,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 导出功能和独立的导入修复通常各成一组，分别带上对应测试。一个完整功能可以一次提交。用户说「只提交暂存区」时保留未暂存部分。Agent 汇报清理与保留依据、各提交 ID、验证结果及剩余改动。只要求提交时不会推送。
 
-插件 `git commit` 要求与当前清单匹配的审查记录，核实测试文件是否有用例和断言依据、分组理由及剩余路径去向。现场变化后重新审查。旧调用需补充 `review`，详见[提交步骤和示例](plugins/dev-mgmt/skills/workspace/references/delivery.md#创建正式提交)。`workspace.yaml` 中 `commit.cleanup_before_commit` 和 `commit.verify_before_commit` 默认开启，`commit.split_strategy` 默认 `auto`，可设 `single`。仓库 `overrides.commit` 可覆盖这些设置。
+插件 `git commit` 要求与当前清单匹配的审查记录，核实测试文件是否有用例和断言依据、分组理由及剩余路径去向。现场变化后重新审查。从 v0.5.0 起，旧调用需先运行 `git precommit` 并补充 `review`，详见[提交步骤和示例](plugins/dev-mgmt/skills/workspace/references/delivery.md#创建正式提交)。`workspace.yaml` 中 `commit.cleanup_before_commit` 和 `commit.verify_before_commit` 默认开启，`commit.split_strategy` 默认 `auto`，可设 `single`。仓库 `overrides.commit` 可覆盖这些设置。
 
 已信任的消息 Hook 只提示 Agent 进入流程，日常对话不会因此扫描仓库。程序检查范围与审查记录，测试是否确有价值、改动能否独立回退由 Agent 阅读代码判断。直接在终端运行原生 Git 不经过插件检查。
 
