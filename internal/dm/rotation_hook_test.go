@@ -178,7 +178,7 @@ func TestRotationHookMeasurements(t *testing.T) {
 	compact["trigger"] = "auto"
 	stop := mapsWith(prompt, "hook_event_name", "Stop")
 	const reply = "中文🔍 private-only\n![1](a.png)\n~~~text\n![ignored](b.png)\n~~~\n~~~svg\n<svg/>\n~~~\n" + flowBlock
-	for i := 1; i <= 6; i++ {
+	for i := 1; i <= 20; i++ {
 		id := fmt.Sprintf("observed-%d", i)
 		stop["turn_id"], compact["turn_id"] = id, id
 		// Handles delivery in either order and a retry with more information.
@@ -190,10 +190,10 @@ func TestRotationHookMeasurements(t *testing.T) {
 			hookTest(t, mapsWith(stop, "last_assistant_message", reply))
 		}
 		hint := hookTest(t, prompt)
-		if strings.Contains(hint, "rotation check") != (i >= 3) {
+		if strings.Contains(hint, "rotation check") != (i >= 10) {
 			t.Fatal(i, hint)
 		}
-		if i == 3 && !strings.Contains(hookTest(t, mapsWith(prompt, "prompt", "会话太卡了")), "signals") {
+		if i == 10 && !strings.Contains(hookTest(t, mapsWith(prompt, "prompt", "会话太卡了")), "signals") {
 			t.Fatal("ignored feedback at the assessment threshold")
 		}
 	}
@@ -202,17 +202,18 @@ func TestRotationHookMeasurements(t *testing.T) {
 	assertField(t, x, "reason", "compactions")
 	assertField(t, x, "prompt", true)
 	u := x["usage"].(Object)
-	assertField(t, u, "turns", float64(6))
-	assertField(t, u, "compactions", float64(6))
-	assertField(t, u, "output_chars", float64(6*utf8.RuneCountInString(reply)))
-	assertField(t, u, "images", float64(18))
+	assertField(t, u, "turns", float64(20))
+	assertField(t, u, "compactions", float64(20))
+	assertField(t, u, "output_chars", float64(20*utf8.RuneCountInString(reply)))
+	assertField(t, u, "images", float64(60))
+	assertField(t, u, "image_turns", float64(20))
 	path := s.file(meta + "/" + usageFile)
 	if strings.Contains(content(t, path), "private-only") || exists(s.file(meta+"/"+captureFile)) {
 		t.Fatal("statistics leaked content or enabled capture")
 	}
 	s.ok("lead", "rotation defer", Object{"choice": "mute", "confirm": true, "revision": u["revision"]})
-	if hookTest(t, mapsWith(prompt, "prompt", "这个会话太卡了")) != "" {
-		t.Fatal("ignored mute")
+	if hookTest(t, prompt) != "" || !strings.Contains(hookTest(t, mapsWith(prompt, "prompt", "这个会话太卡了")), "signals") {
+		t.Fatal("mute suppresses thresholds but not direct feedback")
 	}
 	write(t, file, strings.Replace(cfg, "session_rotation:\n  enabled: true", "session_rotation:\n  enabled: false", 1))
 	before := content(t, path)

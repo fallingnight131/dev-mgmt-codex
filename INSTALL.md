@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.4.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.4.1 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.4.0_windows_amd64.zip` | `dev-mgmt_0.4.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.4.0_darwin_amd64.zip` | `dev-mgmt_0.4.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.4.0_linux_amd64.zip` | `dev-mgmt_0.4.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.4.1_windows_amd64.zip` | `dev-mgmt_0.4.1_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.4.1_darwin_amd64.zip` | `dev-mgmt_0.4.1_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.4.1_linux_amd64.zip` | `dev-mgmt_0.4.1_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -117,8 +117,8 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 | 钩子 | 作用 |
 | --- | --- |
-| `UserPromptSubmit` | 在已绑定的项目会话中识别服务启停等请求，补充运维分派、查图、收件或交接检查提示 |
-| `Stop` | 去重统计完成轮次、最后答复的字符数和图片数。按项目设置提取图片片段 |
+| `UserPromptSubmit` | 在已绑定的项目会话中识别服务启停等请求，提示运维分派、查图、收件、两阶段轮换及未答重试。弹框由 Agent 发起 |
+| `Stop` | 按轮去重，统计完成轮数、最终答复的 Unicode 字符、图片数量及含图轮数。按项目设置提取图片片段 |
 | `PostCompact` | 记录可见的自动压缩并用于轮换评估，同一轮只记一次 |
 
 钩子从标准输入接收事件。只在已接管项目中按绑定工作，不读取聊天文件，不存提示词或整段答复。`figures.capture_inline` 默认开启，可在接管项目的 `.dev-mgmt/workspace.yaml` 关闭。开启时可提取 Mermaid、SVG 和本地图片链接，暂存能读到的工作区图片原件、代码块、来源会话与轮次，供 Agent 脱敏复核。临时副本位于 `.dev-mgmt/local/figure-inbox/`。无法判断像素内容，受限项目请先关闭自动收件。计数保存在工作区 `.dev-mgmt/state/session-rotations/`。钩子不联网、不发送消息、不执行服务操作、不创建或归档会话。
@@ -127,7 +127,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。展示前由 Agent 执行 `figure save`，历史图片按授权使用 `figure collect` 补录。直接用 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
 
-v0.4.0 改动了三项 Windows 钩子命令。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
+v0.4.1 沿用 v0.4.0 的三项钩子命令。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
 
 ### 旧工作区兼容
 
@@ -137,7 +137,7 @@ v0.4.0 改动了三项 Windows 钩子命令。更新后以实际安装副本的 
 
 v0.3.0 增加[项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md)。升级不扫描旧会话，不创建空图册，不重写已有工作区配置。旧工作区未指定 `figures` 时使用默认值。使用图册后，请让各会话统一使用新版 CLI，避免旧版覆写时丢失图册字段。回退前备份 `.dev-mgmt/artifacts/`、`.dev-mgmt/local/figure-inbox*`、`artifacts/figures/` 和关联原件，保留移交记录。旧版不能维护新版图册，禁止用旧 CLI 继续写入含图册数据的成果索引。
 
-已有工作区保留原轮换配置，缺省的 `session_rotation.metrics` 自动采用[多指标轮换策略](plugins/dev-mgmt/skills/workspace/references/rotation.md#判断是否建议轮换)。不会自动读取旧对话或清空已有计数。旧版运维计划须由当前运维重新生成并核对授权。升级不会启动或重启业务服务。
+已有工作区无需重新初始化。升级按[两阶段轮换策略](plugins/dev-mgmt/skills/workspace/references/rotation.md#判断是否建议轮换)读取旧版 `session_rotation.metrics`。保留 `images` 旧键时，匹配旧模板的阈值对使用新默认值，自定义阈值保留。图片阈值改按含图轮次计算。要显式指定数值，请改用 `image_turns`。配置不会被自动改写。已有计数和用户选择保存在项目内的 `.dev-mgmt/state/session-rotations/activity.yaml`，不读取旧对话。旧版运维计划须由当前运维重新生成并核对授权。升级不会启动或重启业务服务。
 
 从 v0.2.0 起，新工作区默认按需预览。已有项目保留原配置、监听和旧脚本，先让运维核对活动验收、占用、旧部署回执和 `auto_include_new_tasks`。旧版个人集成预览仍可使用。切换多实例前按[运行方案和脚本协议](plugins/dev-mgmt/skills/workspace/references/operations.md)另行适配和复核。禁止把 `source: preview` 直接改名后就运行。升级不会自动创建、覆盖或停止现有实例。回退插件前先由运维核实并按授权交接新版实例和队列，旧 CLI 无法管理这些记录。
 

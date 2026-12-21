@@ -30,8 +30,8 @@ func TestRotationPolicy(t *testing.T) {
 	// These synthetic turns each include an image and two tool calls.
 	// Isolate the existing turn-only policy, including its defer behaviour.
 	file := s.file(meta + "/workspace.yaml")
-	config := strings.Replace(content(t, file), "images: {evaluate: 40, recommend: 80}", "images: {evaluate: 0, recommend: 0}", 1)
-	write(t, file, strings.Replace(config, "tools: {evaluate: 500, recommend: 1000}", "tools: {evaluate: 0, recommend: 0}", 1))
+	config := strings.Replace(content(t, file), "image_turns: {evaluate: 30, recommend: 60}", "image_turns: {evaluate: 0, recommend: 0}", 1)
+	write(t, file, strings.Replace(config, "tools: {evaluate: 2000, recommend: 4000}", "tools: {evaluate: 0, recommend: 0}", 1))
 	for _, role := range []string{"research", "review", "troubleshooting"} {
 		testSession(s, role, role)
 	}
@@ -43,7 +43,7 @@ func TestRotationPolicy(t *testing.T) {
 		return result["usage"].(Object)
 	}
 	first := Object{"turns": samples(1, 100), "complete": true}
-	u := check(first, "evaluate", false)
+	u := check(first, "recommend", true)
 	assertField(t, u, "revision", float64(1))
 	assertField(t, u, "tools", float64(200))
 	if _, ok := u["seen"]; ok {
@@ -64,7 +64,8 @@ func TestRotationPolicy(t *testing.T) {
 	check(Object{"after": "turn-151", "turns": samples(152, 1), "busy": "coding"}, "recommend", false)
 	check(nil, "recommend", true)
 	s.ok("lead", "rotation defer", Object{"choice": "mute", "revision": 7, "confirm": true})
-	check(Object{"signals": []string{"latency"}}, "none", false)
+	check(nil, "none", false)
+	check(Object{"signals": []string{"latency"}}, "recommend", true)
 	check(Object{"manual": true}, "recommend", true)
 	s.ok("lead", "rotation defer", Object{"choice": "reset", "revision": 8, "confirm": true})
 	check(Object{"after": "turn-152", "turns": samples(153, 48)}, "strong", true)
@@ -72,8 +73,8 @@ func TestRotationPolicy(t *testing.T) {
 	check(Object{"session": "review", "signals": []string{"large_history"}}, "none", false)
 	check(Object{"session": "troubleshooting", "manual": true}, "recommend", true)
 	check(Object{"session": "research", "turns": samples(1, 128)}, "none", false)
-	check(Object{"session": "research", "turns": samples(129, 22), "after": "turn-128", "milestone": "M1"}, "evaluate", false)
-	check(Object{"session": "research", "turns": samples(151, 100), "after": "turn-150"}, "evaluate", false)
+	check(Object{"session": "research", "turns": samples(129, 22), "after": "turn-128", "milestone": "M1"}, "recommend", true)
+	check(Object{"session": "research", "turns": samples(151, 100), "after": "turn-150"}, "recommend", true)
 	check(Object{"session": "research", "turns": samples(251, 50), "after": "turn-250"}, "strong", true)
 	for _, a := range []Object{{"session": "unknown"}, {"milestone": "../x"}, {"signals": []string{"age"}}, {"turns": samples(1, 129)}, {"turns": []turnSample{{ID: "turn-1", Images: -1}}, "after": "turn-200"}} {
 		s.fail("lead", "rotation check", a)
@@ -103,16 +104,16 @@ func TestRotationConfiguration(t *testing.T) {
 	old := strings.Split(original, "session_rotation:")[0] + "preview:" + strings.SplitN(original, "preview:", 2)[1]
 	write(t, configFile, old)
 	c := s.workspace("lead").Config.Rotation
-	if c.Cooldown != 50 || c.Primary.Evaluate != 100 || c.Research.Recommend != 300 || c.Metrics.Compactions.Recommend != 6 || content(t, configFile) != old {
+	if c.Cooldown != 50 || c.Primary.Evaluate != 100 || c.Research.Recommend != 300 || c.Metrics.Compactions.Recommend != 20 || content(t, configFile) != old {
 		t.Fatal(c)
 	}
 	write(t, configFile, old+"\nsession_rotation:\n  metrics:\n    compactions: {evaluate: 1}\n    output_chars: {evaluate: 0, recommend: 0}\n")
 	x := s.ok("lead", "rotation check", Object{"turns": []turnSample{{ID: "one", Compactions: 1, Characters: 400000}}})
-	assertField(t, x, "level", "evaluate")
+	assertField(t, x, "level", "recommend")
 	assertField(t, x, "reason", "compactions")
 	hit := x["triggers"].([]any)[0].(Object)
 	assertField(t, hit, "evaluate", float64(1))
-	assertField(t, hit, "recommend", float64(6))
+	assertField(t, hit, "recommend", float64(20))
 	assertField(t, x["metrics"].(Object)["output_chars"].(Object), "evaluate", float64(0))
 	report := s.ok("lead", "status", nil)["rotation"].(Object)
 	assertField(t, report, "enabled", true)
@@ -138,10 +139,10 @@ func TestRotationMetricBoundaries(t *testing.T) {
 		low, high int
 		sample    func(int) rotationUsage
 	}{
-		{"compactions", 3, 6, func(n int) rotationUsage { return rotationUsage{Compactions: n} }},
-		{"tools", 500, 1000, func(n int) rotationUsage { return rotationUsage{Tools: n} }},
-		{"output_chars", 100000, 200000, func(n int) rotationUsage { return rotationUsage{Characters: n} }},
-		{"images", 40, 80, func(n int) rotationUsage { return rotationUsage{Images: n} }},
+		{"compactions", 10, 20, func(n int) rotationUsage { return rotationUsage{Compactions: n} }},
+		{"tools", 2000, 4000, func(n int) rotationUsage { return rotationUsage{Tools: n} }},
+		{"output_chars", 200000, 400000, func(n int) rotationUsage { return rotationUsage{Characters: n} }},
+		{"image_turns", 30, 60, func(n int) rotationUsage { return rotationUsage{ImageTurns: n} }},
 	} {
 		t.Run(tc.metric, func(t *testing.T) {
 			adaptive := session{Role: "development"}
@@ -149,13 +150,13 @@ func TestRotationMetricBoundaries(t *testing.T) {
 				n     int
 				level string
 			}{
-				{tc.low - 1, "none"}, {tc.low, "evaluate"}, {tc.high - 1, "evaluate"}, {tc.high, "strong"},
+				{tc.low - 1, "none"}, {tc.low, "recommend"}, {tc.high - 1, "recommend"}, {tc.high, "strong"},
 			} {
 				u := tc.sample(step.n)
 				u.Turns = 4
 				a := c.advice(adaptive, u, rotationCheck{Milestone: "M"}, "")
 				assertField(t, a, "level", step.level)
-				assertField(t, a, "prompt", step.level == "strong")
+				assertField(t, a, "prompt", step.level != "none")
 				if step.level != "none" {
 					assertField(t, a, "reason", tc.metric)
 				}
@@ -181,7 +182,7 @@ func TestRotationShortHeavySession(t *testing.T) {
 		assertField(t, x, "reason", signal)
 		assertField(t, x, "prompt", true)
 	}
-	data := Object{"turns": []turnSample{{ID: "first", Tools: 500, Compactions: 3}}, "busy": "coding"}
+	data := Object{"turns": []turnSample{{ID: "first", Tools: 2000, Compactions: 10}}, "busy": "coding"}
 	x := check(data)
 	assertField(t, x, "reason", "multiple_metrics")
 	assertField(t, x, "prompt", false)
@@ -192,10 +193,10 @@ func TestRotationShortHeavySession(t *testing.T) {
 		t.Fatal(x)
 	}
 	assertField(t, hits[0].(Object), "metric", "compactions")
-	assertField(t, hits[1].(Object), "value", float64(500))
+	assertField(t, hits[1].(Object), "value", float64(2000))
 	assertField(t, check(nil), "prompt", true)
 	// The same turn is enriched by a later page. Only the new maximum counts.
-	data = Object{"after": "first", "backfill": true, "turns": []turnSample{{ID: "first", Tools: 1000, Compactions: 2}}}
+	data = Object{"after": "first", "backfill": true, "turns": []turnSample{{ID: "first", Tools: 4000, Compactions: 2}}}
 	for range 2 {
 		x = check(data)
 		assertField(t, x, "level", "strong")

@@ -63,7 +63,8 @@ func TestWindowsHookCommands(t *testing.T) {
 			}
 			plan := cli("init plan", map[string]any{"mode": "organize"})
 			cli("init apply", map[string]any{"mode": "organize", "plan": plan["plan"], "confirm": true, "answers": map[string]string{}})
-			for _, event := range []string{"UserPromptSubmit", "PostCompact", "Stop"} {
+			hook := func(event, turn, prompt string) string {
+				t.Helper()
 				spec := events[event]
 				if len(spec) != 1 || len(spec[0].Hooks) != 1 {
 					t.Fatal("invalid event", event)
@@ -72,7 +73,7 @@ func TestWindowsHookCommands(t *testing.T) {
 				if strings.Contains(strings.ToLower(script), "powershell.exe") || strings.Contains(strings.ToLower(script), "pwsh.exe") {
 					t.Fatal("redundant PowerShell process")
 				}
-				pkt, e := json.Marshal(map[string]any{"hook_event_name": event, "cwd": cwd, "session_id": "test", "turn_id": "turn", "prompt": "启动", "trigger": "auto", "last_assistant_message": "演示🔧"})
+				pkt, e := json.Marshal(map[string]any{"hook_event_name": event, "cwd": cwd, "session_id": "test", "turn_id": turn, "prompt": prompt, "trigger": "auto", "last_assistant_message": "演示🔧"})
 				must(t, e)
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				cmd := exec.CommandContext(ctx, shell, "-NoLogo", "-NonInteractive", "-NoProfile", "-Command", script)
@@ -81,13 +82,43 @@ func TestWindowsHookCommands(t *testing.T) {
 				reply, e := cmd.Output()
 				cancel()
 				must(t, e)
-				if !json.Valid(reply) || event == "UserPromptSubmit" && (!bytes.Contains(reply, []byte("运维")) || !bytes.Contains(reply, []byte("ops route"))) {
+				if !json.Valid(reply) {
 					t.Fatalf("%s: %s", event, reply)
 				}
+				return string(reply)
 			}
+			if reply := hook("UserPromptSubmit", "turn", "启动"); !strings.Contains(reply, "运维") || !strings.Contains(reply, "ops route") {
+				t.Fatal(reply)
+			}
+			hook("PostCompact", "turn", "")
+			hook("Stop", "turn", "")
 			usage := cli("rotation check", map[string]any{})["usage"].(map[string]any)
 			if usage["turns"] != float64(1) || usage["compactions"] != float64(1) || usage["output_chars"] != float64(3) {
 				t.Fatal(usage)
+			}
+			check := func(id string) map[string]any {
+				return cli("rotation check", map[string]any{"prompt_turn": id})
+			}
+			for i, turn := range []string{"first", "second"} {
+				cli("rotation check", map[string]any{"after": "turn", "backfill": true, "turns": []map[string]any{{"id": "turn", "tools": 2000 * (i + 1)}}})
+				if !strings.Contains(hook("UserPromptSubmit", turn, "继续"), "rotation check") || check(turn)["claimed"] != true || check(turn)["claimed"] != false {
+					t.Fatal("missing or duplicate invitation", turn)
+				}
+				retry := turn + "-retry"
+				if !strings.Contains(hook("UserPromptSubmit", retry, "继续"), "rotation check") {
+					t.Fatal("did not retry", turn)
+				}
+				x := check(retry)
+				if x["stage"] != float64(i+1) || x["claimed"] != true {
+					t.Fatal(x)
+				}
+				cli("rotation decide", map[string]any{"prompt_turn": retry, "revision": x["usage"].(map[string]any)["revision"], "stage": i + 1, "choice": "continue", "confirm": true})
+				if strings.Contains(hook("UserPromptSubmit", turn+"-quiet", "继续"), "rotation check") {
+					t.Fatal("ignored choice", turn)
+				}
+			}
+			if !strings.Contains(hook("UserPromptSubmit", "feedback", "这个会话很卡"), "signals") || check("quiet")["claimed"] != false {
+				t.Fatal("feedback changed silence")
 			}
 		})
 	}

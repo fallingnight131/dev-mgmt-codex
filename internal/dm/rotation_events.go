@@ -33,17 +33,20 @@ type hookEvent struct {
 	Pictures   []preparedPicture
 }
 
-func (w *workspace) hookWriter() bool {
+func (w *workspace) hookWriter() session {
 	var s sessions
 	b, e := w.rotations()
-	return e == nil && !b.frozen(w.Actor) && w.read(sessionsFile, &s) == nil && s.find(w.Actor).ID != ""
+	if e != nil || b.frozen(w.Actor) || w.read(sessionsFile, &s) != nil {
+		return session{}
+	}
+	return s.find(w.Actor)
 }
 
 func (w *workspace) submitHook(a lifecycleEvent) {
 	if a.Event != "Stop" && !(a.Event == "PostCompact" && a.Trigger == "auto") {
 		return
 	}
-	if !w.hookWriter() || w.readConfig() != nil {
+	if w.hookWriter().ID == "" || w.readConfig() != nil {
 		return
 	}
 	h := hookEvent{Session: w.Actor, Turn: a.Turn, Compact: a.Event == "PostCompact", Count: w.Config.Rotation.Enabled}
@@ -123,7 +126,8 @@ func validEvent(h hookEvent) bool {
 func (w *workspace) applyEvent(h hookEvent) error {
 	actor := *w
 	actor.Actor = h.Session
-	if !actor.hookWriter() || actor.guardRotation("figure collect") != nil {
+	self := actor.hookWriter()
+	if self.ID == "" || actor.guardRotation("figure collect") != nil {
 		return errPendingHook
 	}
 	if actor.Config.Figures.Capture {
@@ -164,6 +168,7 @@ func (w *workspace) applyEvent(h hookEvent) error {
 			return nil
 		}
 	}
+	u.Reminder.PendingStage, _ = actor.Config.Rotation.threshold(self, u)
 	u.Revision++
 	all[h.Session] = u
 	return actor.save(usageFile, all)

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "管理多仓库开发、项目图册与原图版本、会话轮换与记忆交接、运维方案、按需预览、多实例运行、排队验收及交付。",
   "extensions": {
     "com.openai": {

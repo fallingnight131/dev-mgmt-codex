@@ -1,11 +1,11 @@
 ---
 name: workspace
-description: 用 dev-mgmt 接管或整理项目、更新后核对 Hooks。已接管项目说“启动”“启动自建数据库版”“跑起来”“重启”“分别预览”“组合运行”“停止服务”“部署”时先分派运维。也用于任务分支、工作树、依赖与测试、散落日志、图册与 Mermaid、会话卡顿与轮换、Issue、Work Item、验收及交付。普通咨询无需初始化。
+description: 用 dev-mgmt 接管或整理项目、更新后核对 Hooks。已接管项目说“启动”“启动自建数据库版”“跑起来”“重启”“分别预览”“组合运行”“停止服务”“部署”时先分派运维。也用于任务分支、工作树、依赖与测试、散落日志、图册与 Mermaid、会话卡顿、反复遗忘、两阶段轮换提醒与交接、Issue、Work Item、验收及交付。普通咨询无需初始化。
 ---
 
 # 开发管理
 
-判断用户意图，只读下表中相关的指引。纯咨询、读文件、搜索、查看 Git 状态直接处理。不要为每轮对话运行自检或全项目扫描。
+判断用户意图，只读下表中相关的指引。纯咨询、读文件、搜索、查看 Git 状态直接处理。不要为每轮对话运行自检或全项目扫描。收到轮换 Hook 提示时，即使本轮只是普通对话，也在安全节点按下表核对。
 
 使用本技能目录相对路径 `../../bin/dev-mgmt`，Windows 用 `../../bin/dev-mgmt.exe`。核实项目主要文件夹和真实会话 ID，必要时传 `--root` 和 `--session`，禁止借用其他会话身份。JSON 用 `--input -` 传 UTF-8，核对退出码与 `ok`。程序缺失或版本不符时按 INSTALL.md 恢复原生安装，勿改 Codex 缓存。
 
@@ -15,7 +15,7 @@ description: 用 dev-mgmt 接管或整理项目、更新后核对 Hooks。已接
 | 已接手的日常开发、调研、问题和记忆 | 必要时 `status brief` 核实自己、任务和工作树登记。按[任务协作](references/work.md)增量读取记忆，检查适用规范和实际工作树。 |
 | 装依赖、跑局部测试、整理散落文件 | 按[命令和日志](references/execution.md)用 `run` 执行前台命令。用户指定外部输出及 Docker 自管存储遵从原设置。 |
 | 生成、找回或对比图片和图表 | 按[项目图册](references/figures.md)先 `figure find` 查原图。新图含解释图、截图和 Mermaid，展示前核实脱敏和留存许可，`figure save` 保存，`figure show` 取原版。 |
-| 卡顿、遗忘、压缩频繁、阶段结束或交接 | 按[会话轮换](references/rotation.md)用 `rotation check` 核实，已交接先查 `rotation show`。未接管前只读，禁止先归档。 |
+| 轮换提示、会话卡顿、遗忘或交接 | 按[会话轮换](references/rotation.md)用 `rotation check` 核实。弹框前传真实 `prompt_turn`，只在 `claimed: true` 时询问一次，明确答复才用 `rotation decide`，漏答下轮再问。交接中先查 `rotation show`，接管前只读，禁止先归档。 |
 | 安装核验、初始化、迁移、历史交接 | 见[项目接管](references/setup.md)。安装或升级后用实际副本 `doctor hooks` 报告版本、路径及待审核项，不代为信任。接管先 `init plan`，逐项确认，核实侧栏真实结果。 |
 | 整体验收和成果保留 | 按[验收与成果](references/acceptance.md)核实目标、批次、独占资源与用户负责的验证。 |
 | 同步、提交、推送、评审、发布或回收 | 按[交付与回收](references/delivery.md)核实身份、分支和目标。缺省用英文 `type(scope)` 前缀和用户语言的说明。 |

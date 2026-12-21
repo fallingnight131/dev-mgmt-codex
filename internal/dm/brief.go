@@ -33,7 +33,7 @@ func briefStatus(w *workspace, _ empty) (any, error) {
 	out := Object{
 		"session": self, "root": w.Root, "registered_only": true,
 		"operations_route": book.opsRoute(s, w.Actor),
-		"rotation":         Object{"level": state["level"], "reason": state["reason"], "check_required": state["level"] != "none", "handover": book.involves(self.ID), "read_only": book.frozen(self.ID)},
+		"rotation":         Object{"level": state["level"], "reason": state["reason"], "stage": state["stage"], "completed_stage": usage[self.ID].Reminder.CompletedStage, "check_required": state["level"] != "none" && !book.involves(self.ID), "handover": book.involves(self.ID), "read_only": book.frozen(self.ID)},
 		"figures":          Object{"inbox": len(inbox.waiting(scope))},
 	}
 	if self.Task != "" {

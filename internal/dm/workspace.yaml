@@ -19,12 +19,11 @@ session_rotation:
   enabled: true
   require_confirmation: true
   archive_after_handoff: true
-  reminder_cooldown_turns: 50
   metrics:
-    compactions: {evaluate: 3, recommend: 6}
-    tools: {evaluate: 500, recommend: 1000}
-    output_chars: {evaluate: 100000, recommend: 200000}
-    images: {evaluate: 40, recommend: 80}
+    compactions: {evaluate: 10, recommend: 20}
+    tools: {evaluate: 2000, recommend: 4000}
+    output_chars: {evaluate: 200000, recommend: 400000}
+    image_turns: {evaluate: 30, recommend: 60}
   primary: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
   operations: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
   development: {mode: adaptive, evaluate_after_turns: 150, recommend_after_turns: 300}

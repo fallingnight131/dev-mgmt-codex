@@ -107,17 +107,16 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 		return hint
 	}
 	u := all[self.ID]
-	advice := w.Config.Rotation.advice(self, u, rotationCheck{}, "")
-	if b.involves(self.ID) {
+	if b.involves(self.ID) || w.Config.Rotation.policies()[self.Role].Mode == "manual" || u.Reminder.LastPrompt == digest([]byte(a.Turn)) {
 		return hint
 	}
-	assess := advice["level"] != "none"
-	feedback := (assess || advice["reason"] == "below_threshold") && mentionsSessionDifficulty(a.Prompt)
+	stage, _ := w.Config.Rotation.threshold(self, u)
+	feedback := mentionsSessionDifficulty(a.Prompt)
 	if feedback {
-		hint += " 核实用户是否在反馈本会话卡顿、历史过长或反复遗忘。仅在属实时向 signals 提交 latency、large_history 或 quality。"
+		hint += " 核实用户本轮是否主动反馈当前会话卡顿、历史过长或反复遗忘。排除引用、否定和业务问题。仅在属实时向 signals 提交 latency、large_history 或 quality，静默后也仅回应本次。"
 	}
-	if assess || feedback {
-		hint += " 按 dev-mgmt:workspace 的 rotation check 在安全节点核对 triggers，只有 prompt 为 true 时才建议轮换，未经用户确认不执行。"
+	if stage > 0 || feedback {
+		hint += " 按 dev-mgmt:workspace 在安全节点用 rotation check，传 prompt_turn=" + a.Turn + "。仅当 claimed=true 时按返回阶段弹框询问一次。明确选择才用 rotation decide，漏答不登记，未经授权不轮换。"
 	}
 	return strings.TrimSpace(hint)
 }
@@ -126,7 +125,7 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 // Ask the agent to verify the meaning. Never store or act on a match.
 func mentionsSessionDifficulty(prompt string) bool {
 	prompt = strings.ToLower(prompt)
-	for _, phrase := range []string{"会话太卡", "会话很卡", "会话卡顿", "对话太卡", "聊天太卡", "会话加载慢", "历史太长", "历史过长", "会话太长", "你又忘", "反复遗忘", "又搞混", "chat is slow", "conversation is lagging", "you keep forgetting"} {
+	for _, phrase := range []string{"会话太卡", "会话很卡", "会话卡", "对话太卡", "对话卡顿", "聊天太卡", "聊天卡顿", "会话加载慢", "历史太长", "历史过长", "会话太长", "你又忘", "反复遗忘", "老是忘", "总是忘", "又搞混", "chat is slow", "conversation is lagging", "you keep forgetting"} {
 		if strings.Contains(prompt, phrase) {
 			return true
 		}

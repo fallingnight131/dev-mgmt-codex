@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 type Object = map[string]any
 type empty struct{}
@@ -119,6 +119,7 @@ var actions = map[string]handler{
 	"repo inspect":        command(inspectRepo),
 	"research write":      command(research),
 	"rotation check":      command(checkRotation),
+	"rotation decide":     command(decideRotation),
 	"rotation defer":      command(deferRotation),
 	"rotation prepare":    command(prepareRotation),
 	"rotation assign":     command(assignRotation),
@@ -323,7 +324,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		return workspaceAudit(w, a)
 	}
 	var pending error
-	if slices.Contains([]string{"status brief", "rotation check", "rotation prepare", "rotation accept", "rotation archive", "figure inbox", "figure save", "task close", "session history"}, name) && member(w) == nil {
+	if slices.Contains([]string{"status brief", "rotation check", "rotation decide", "rotation prepare", "rotation accept", "rotation archive", "figure inbox", "figure save", "task close", "session history"}, name) && member(w) == nil {
 		pending = w.replayHooks(0)
 		if pending != nil && name != "status brief" && name != "figure inbox" {
 			return nil, pending

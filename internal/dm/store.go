@@ -310,6 +310,7 @@ func (w *workspace) lock(name string) (func(), error) {
 }
 func (w *workspace) readConfig() error {
 	var c config
+	c.Rotation.Cooldown = 50 // Only for an explicit legacy "later" request.
 	if err := yaml.Unmarshal(defaults, &c); err != nil {
 		return err
 	}
