@@ -22,6 +22,11 @@ func (w *workspace) landed(id string, tr *taskRepo, g git, base string) (bool, e
 	if o == nil || o.Resolution != "" {
 		return true, nil
 	}
+	return w.sourceLanded(id, tr, g, base)
+}
+
+func (w *workspace) sourceLanded(id string, tr *taskRepo, g git, base string) (bool, error) {
+	o := tr.Origin
 	if !objectID(base) || !objectID(o.Tip) {
 		return false, errors.New("缺少正式目标或来源版本")
 	}
@@ -47,18 +52,31 @@ func (w *workspace) landed(id string, tr *taskRepo, g git, base string) (bool, e
 	return g.ancestor(a.Merged, base)
 }
 
+// Keep a local primary's fetch receipt keyed by its configured name. For a
+// fork, only the actual target remote can supply the formal baseline.
+func (tr *taskRepo) formalName(r repository) string {
+	d := tr.Delivery
+	if d.TargetRemote == "" || tr.Base == d.Target && d.TargetRemote == r.Remote && r.Primary == d.Target {
+		return d.Target
+	}
+	return d.TargetRemote + "/" + d.Target
+}
+
 func (w *workspace) formalBase(id string, tr *taskRepo, g git) (string, error) {
 	r, _, e := w.repo(id)
 	if e != nil {
 		return "", e
 	}
-	name := tr.Delivery.Target
-	if tr.Base == tr.Delivery.Target || tr.Base == tr.Delivery.TargetRemote+"/"+name {
-		name = tr.Base
-	} else if tr.Delivery.TargetRemote != "" {
-		name = tr.Delivery.TargetRemote + "/" + name
+	return w.targetBase(id, tr, r, g)
+}
+
+func (w *workspace) targetBase(id string, tr *taskRepo, r repository, g git) (string, error) {
+	if expected := tr.Remotes["target"]; expected != "" {
+		if actual, err := g.remoteHash(tr.Delivery.TargetRemote, false); err != nil || actual != expected {
+			return "", errors.New("正式目标远端绑定已变化，请先核实")
+		}
 	}
-	return w.baseID(id, r, g, name)
+	return w.baseID(id, r, g, tr.formalName(r))
 }
 
 func (w *workspace) deliveryReady(t task, id string, g git) error {
@@ -78,7 +96,7 @@ func (w *workspace) deliveryReady(t task, id string, g git) error {
 		return fmt.Errorf("依赖 %s 尚未核实合入，可推送自己的分支或创建草稿", tr.Origin.Task)
 	}
 	if tr.Origin.Landed == "" {
-		if contains, err := g.ancestor(tr.Origin.Tip, base); err != nil || !contains {
+		if contains, err := g.ancestor(tr.Origin.boundary(), base); err != nil || !contains {
 			return errors.New("父提交已改写，请先核对差异并同步正式目标")
 		}
 	}
@@ -135,7 +153,11 @@ func taskDependency(w *workspace, a dependencyArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	base, e := w.formalBase(a.Repo, tr, g)
+	r, _, e := w.repo(a.Repo)
+	if e != nil {
+		return nil, e
+	}
+	base, e := w.targetBase(a.Repo, tr, r, g)
 	if e != nil {
 		return nil, e
 	}
@@ -152,16 +174,29 @@ func taskDependency(w *workspace, a dependencyArgs) (any, error) {
 		return nil, e
 	}
 	out := Object{"id": t.ID, "revision": t.Rev, "repo": a.Repo, "origin": o, "start": tr.Start, "parent_revision": p.Rev, "parent_head": latest, "parent_pushed": parent.Pushed, "parent_issues": p.Issues, "parent_descendants": others, "parent_review": parent.Review, "parent_state": p.State, "head": head, "target": tr.Delivery.Target, "target_sha": base, "review_target": tr.ReviewTarget, "satisfied": landed}
+	out["applied_tip"], out["synced_main"] = o.boundary(), o.Main
+	out["fetch_base"] = tr.formalName(r)
+	out["pending_sync"] = tr.PendingSync != nil
+	if landed && o.Landed == "" && o.Resolution == "" {
+		included, err := g.ancestor(o.boundary(), base)
+		if err != nil {
+			return nil, err
+		}
+		out["needs_reconcile"] = !included
+	}
 	if a.Action == "" || a.Action == "status" {
 		return out, nil
 	}
 	if e = w.require("primary"); e != nil {
 		return nil, e
 	}
+	if tr.PendingSync != nil || parent.PendingSync != nil {
+		return out, errSyncPending
+	}
 	if a.Evidence == "" || safeText(a.Evidence) != nil || tr.Merged != "" || !canRoute(t) || o.Resolution != "" {
 		return out, errors.New("请核实未交付任务及脱敏后的范围、验证和用户决定")
 	}
-	contains, e := g.ancestor(o.Tip, head)
+	contains, e := g.ancestor(o.boundary(), head)
 	if e != nil {
 		return out, e
 	}
@@ -170,13 +205,16 @@ func taskDependency(w *workspace, a dependencyArgs) (any, error) {
 		if !contains || latest == "" {
 			return out, errors.New("子任务未包含来源版本")
 		}
+		if o.Applied != "" && latest != o.Tip {
+			return out, errors.New("来源有新提交，先复核变基版本与新增范围")
+		}
 		if ok, err := g.ancestor(o.Tip, latest); err != nil || !ok {
 			return out, errors.New("来源历史已变化，先复核实际交接范围")
 		}
-		if ok, err := g.ancestor(latest, head); err != nil || !ok {
+		if ok, err := g.ancestor(latest, head); err != nil || !ok && latest != o.Tip {
 			return out, errors.New("来源有新提交，先核对补入范围")
 		}
-		if parent.Pushed != "" && parent.Pushed != latest {
+		if parent.Pushed != "" && parent.Pushed != latest && parent.Pushed != o.Tip {
 			if ok, err := g.ancestor(parent.Pushed, head); err != nil || !ok {
 				return out, errors.New("仍有未纳入的父任务推送版本")
 			}
@@ -191,8 +229,8 @@ func taskDependency(w *workspace, a dependencyArgs) (any, error) {
 			}
 		}
 	case "independent":
-		if contains {
-			return out, errors.New("子分支仍包含原提交，请先单独剥离并验证")
+		if original, err := g.ancestor(o.Tip, head); err != nil || original || contains {
+			return out, errors.New("子分支仍包含原提交或其变基版本，请先单独剥离并验证")
 		}
 		if ok, err := g.ancestor(base, head); err != nil || !ok {
 			return out, errors.New("请先基于正式目标复核独立提交")
@@ -245,11 +283,18 @@ func (w *workspace) checkSourceRange(id string, tr *taskRepo, g git, head string
 		return e
 	}
 	latest, e := w.sourceHead(p, id, g)
-	if e != nil || latest == o.Tip {
+	if e != nil {
+		return nil // A's branch need not exist for B to publish.
+	}
+	return o.checkParentRange(g, head, latest)
+}
+
+func (o *taskOrigin) checkParentRange(g git, head, latest string) error {
+	if latest == "" || latest == o.Tip {
 		return nil
-	} // A's branch need not exist for B to publish.
+	}
 	if ref, err := g.rev(latest); err != nil || ref == "" {
-		return nil
+		return err
 	}
 	common, e := g.run("merge-base", "--all", head, latest)
 	if e != nil {
@@ -257,6 +302,12 @@ func (w *workspace) checkSourceRange(id string, tr *taskRepo, g git, head string
 	}
 	for _, sha := range strings.Fields(common) {
 		if ok, err := g.ancestor(sha, o.Tip); err != nil || !ok {
+			// The parent may have incorporated the same formal base as B.
+			if o.Main != "" {
+				if known, err := g.ancestor(sha, o.Main); err == nil && known {
+					continue
+				}
+			}
 			return errors.New("存在未登记的父任务增量，请先核实 parent_version 或独立交付范围")
 		}
 	}
@@ -274,13 +325,25 @@ func inheritedPush(g git, tr *taskRepo, heads map[string]string, head string, ou
 		if ok, err := g.ancestor(tr.Synced, head); err != nil || !ok {
 			return errors.New("独立交付基线已变化")
 		}
+		if o.Applied != "" {
+			if known, err := g.rev(o.Tip); err != nil {
+				return err
+			} else if known != "" {
+				present, err := g.ancestor(o.Tip, head)
+				landed, e := g.ancestor(o.Tip, tr.Synced)
+				if err != nil || e != nil || present && !landed {
+					return errors.New("已剥离的原始父提交再次出现，请复核交付范围")
+				}
+			}
+		}
 	}
 	if o.Landed != "" || o.Resolution == "independent" {
-		if ref, err := g.rev(o.Tip); err == nil && ref == "" {
+		if ref, err := g.rev(o.boundary()); err == nil && ref == "" {
 			return nil
 		}
 	}
-	contains, e := g.ancestor(o.Tip, head)
+	boundary := o.boundary()
+	contains, e := g.ancestor(boundary, head)
 	if e != nil || (!contains && o.Resolution != "independent" && o.Landed == "") {
 		return errors.New("来源边界已变化，请核对同步或独立交付记录")
 	}
@@ -288,18 +351,18 @@ func inheritedPush(g git, tr *taskRepo, heads map[string]string, head string, ou
 		return nil
 	}
 	if o.Resolution == "independent" {
-		if ok, err := g.ancestor(o.Tip, tr.Synced); err != nil || !ok {
+		if ok, err := g.ancestor(boundary, tr.Synced); err != nil || !ok {
 			return errors.New("已剥离的来源提交再次出现，需重新核对交付范围")
 		}
 	}
-	out["from_task"], out["parent_tip"] = o.Task, o.Tip
-	args := []string{"log", "--no-show-signature", "--format=%H%x00%s", o.Tip}
+	out["from_task"], out["parent_tip"], out["applied_tip"] = o.Task, o.Tip, boundary
+	args := []string{"log", "--no-show-signature", "--format=%H%x00%s", boundary}
 	for _, ref := range []string{tr.Delivery.Source, o.Source, tr.Delivery.Target} {
 		sha := heads[ref]
 		if sha == "" {
 			continue
 		}
-		if sha == o.Tip {
+		if sha == boundary {
 			return nil
 		}
 		if known, e := g.rev(sha); e != nil {

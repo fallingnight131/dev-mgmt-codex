@@ -88,6 +88,8 @@ var actions = map[string]handler{
 	"git push":            command(gitPush),
 	"git review":          command(recordReview),
 	"git sync":            command(gitSync),
+	"git sync-plan":       command(gitSyncPlan),
+	"git sync-resume":     command(gitSyncResume),
 	"identity add":        command(addIdentity),
 	"identity list":       command(listIdentities),
 	"identity use":        command(useIdentity),
@@ -340,7 +342,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if info, ok := result.(Object); ok && pending != nil && err == nil {
 		info["event_error"] = pending.Error()
 	}
-	if err == nil && slices.Contains([]string{"git commit", "git sync", "memory put", "research write", "task close", "task archived", "task progress"}, name) {
+	if err == nil && slices.Contains([]string{"git commit", "git sync", "git sync-resume", "memory put", "research write", "task close", "task archived", "task progress"}, name) {
 		w.refreshFigures()
 	}
 	return result, err

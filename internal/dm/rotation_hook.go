@@ -146,6 +146,10 @@ func taskPrompt(prompt string) string {
 	if (has("基于", "从当前", "派生", "以当前", "为基线", "based on", "derive", "branch from", "from task") || task && has("从", "基線", "基线", "接着")) && has("创建", "新建", "新开", "开个", "开一", "另开", "派生", "再开", "新任务", "新分支", "create", "branch", "new task") {
 		return "若用户要基于已有任务新建，用 dev-mgmt:workspace 的 task sources 核实来源。工单提炼为新任务，task plan 传 from_task，弹框选已推送、本地提交、最新远端或指定未提交文件。不得改父任务。只咨询时不创建。"
 	}
+	if has("同步主干", "同步到主干", "更新主干", "合并主干", "同步父任务", "跟进父任务", "更新远端", "rebase", "变基", "merge main", "sync main") ||
+		has("主分支", "主干", "main", "父分支", "父任务") && has("同步", "拉取", "合进", "并入", "更新到") {
+		return "若用户要求同步，按 dev-mgmt:workspace 用 task dependency、git sync-plan 区分主干与父版本。私有分支可 rebase，已共享保留历史。按计划和授权只更新指定工作树，未合入的依赖仍保留。只咨询时不获取或修改。"
+	}
 	return ""
 }
 

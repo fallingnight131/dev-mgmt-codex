@@ -81,6 +81,9 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 	if !ok || tr.Retired {
 		return nil, errors.New("仓库未登记或已回收")
 	}
+	if tr.PendingSync != nil {
+		return nil, errSyncPending
+	}
 	if tr.Parked != "" {
 		return t, nil
 	}

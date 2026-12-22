@@ -3,7 +3,6 @@ package dm
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -161,6 +160,7 @@ func (w *workspace) baseID(id string, r repository, g git, base string) (string,
 }
 
 type syncArgs struct {
+	Plan          string `json:"plan"`
 	ParentVersion string `json:"parent_version"`
 	ReplayFrom    string `json:"replay_from"`
 	ID            string `json:"id"`
@@ -181,67 +181,45 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 		return nil, e
 	}
 	tr := t.Repos[in.Repo]
-	r, original, e := w.repo(in.Repo)
+	p, e := w.planSync(t, in, g)
 	if e != nil {
 		return nil, e
 	}
-	sha, replay, e := w.syncDestination(t, in, r, original, g)
-	if e != nil {
-		return nil, e
-	}
-	if sha == "" || sha != in.BaseID {
+	if in.BaseID != p.Base {
 		return nil, errors.New("需要本轮核实的基线 base_id")
 	}
-	head, e := g.rev("HEAD")
-	if e != nil || head == "" {
-		return nil, errors.New("不能同步尚无提交的工作树")
+	if in.Plan != "" && in.Plan != p.Plan {
+		return p, errors.New("PLAN_CHANGED 同步范围已变化，请重新核对")
 	}
-	result := Object{"id": t.ID, "repo": in.Repo, "before": head, "base_id": sha, "branch": tr.Branch}
-	if included, e := g.ancestor(sha, head); e != nil {
-		return nil, e
-	} else if included && (!replay || in.Strategy == "merge") {
-		result["action"] = "unchanged"
-		tr.syncedTo(in, sha)
+	if in.Plan == "" {
+		if p.Mode == "pending" || p.Mode == "combined" {
+			return p, errors.New("来源尚未核实合入，请先用 git sync-plan 确认同步主干的范围")
+		}
+		if p.Rewritten && in.ReplayFrom != p.Replay {
+			return p, errors.New("需核实历史改写并指定实际父提交 replay_from 和同步策略")
+		}
+		if p.Shared && p.Action == "merge" && in.Strategy == "" {
+			return p, errors.New("SHARED_BRANCH 请先用 git sync-plan 确认保留共享历史")
+		}
+		if p.Action == "rebase" && len(p.Children) > 0 {
+			return p, errors.New("需要 git sync-plan 核实下游任务")
+		}
+	}
+	if in.ReplayFrom != "" && in.ReplayFrom != p.Replay {
+		return p, errors.New("实际 replay_from 与记录不符")
+	}
+	head, sha, strategy := p.Before, p.Base, p.Action
+	result := Object{"id": t.ID, "repo": in.Repo, "before": head, "base_id": sha, "branch": tr.Branch, "mode": p.Mode, "plan": p.Plan, "action": strategy}
+	if strategy == "unchanged" {
+		if p.Mode == "pending" && p.Main == "" {
+			if included, err := g.ancestor(sha, p.ParentTip); err != nil || included {
+				return result, err
+			}
+		}
+		tr.syncedTo(p, "")
 		return result, t.save(w)
 	}
-	if tr.Synced != "" && !replay {
-		contains, e := g.ancestor(tr.Synced, sha)
-		if e != nil || !contains {
-			return nil, errors.New("新基线不包含此前同步版本，请先核对历史")
-		}
-	}
-	strategy := w.Config.Git.Sync
-	if v, ok := r.Overrides["git"]["sync_strategy"].(string); ok {
-		strategy = v
-	}
-	if in.Strategy != "" {
-		strategy = in.Strategy
-	}
-	if !slices.Contains([]string{"merge", "rebase"}, strategy) {
-		return nil, errors.New("未知同步策略")
-	}
-	ff, e := g.ancestor(head, sha)
-	if e != nil {
-		return nil, e
-	}
-	if ff {
-		strategy = "ff-only"
-	} else if strategy == "rebase" {
-		upstream, e := g.run("for-each-ref", "--format=%(upstream)", "refs/heads/"+tr.Branch)
-		if e != nil {
-			return nil, e
-		}
-		tracking, e := g.run("for-each-ref", "--format=%(refname)", "refs/remotes/*/"+tr.Branch)
-		if e != nil {
-			return nil, e
-		}
-		if in.Shared || tr.Pushed != "" || tr.Review != "" || upstream != "" || tracking != "" {
-			return nil, errors.New("SHARED_BRANCH 已共享分支不自动变基，请确认协作策略")
-		}
-	}
-	if replay && strategy == "merge" {
-		// A squash can make both sides appear to add the same file. Check
-		// before touching the index or stashing the user's local changes.
+	if strategy == "merge" && p.Mode != "baseline" {
 		if _, code, err := g.exec(nil, "merge-tree", "--write-tree", head, sha); err != nil || code != 0 {
 			return result, errors.New("MERGE_REVIEW_REQUIRED 正式目标合并存在冲突或无法试算，请核对父版本和子任务增量，未改动工作树")
 		}
@@ -249,7 +227,6 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if e = g.overlap(sha); e != nil {
 		return nil, e
 	}
-	result["action"] = strategy
 	ref := "refs/dev-mgmt/before-sync/" + t.ID + "/" + token()
 	if _, e = g.run("update-ref", ref, head, ""); e != nil {
 		return nil, e
@@ -259,13 +236,26 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if e != nil {
 		return result, e
 	}
+	if saved.Head != p.Before || saved.Branch != p.Branch || p.Mode != "baseline" && saved.Changes != p.Dirty {
+		return result, errors.Join(errors.New("PLAN_CHANGED 同步前的分支或本地改动已变化"), w.restore(g, t.ID, in.Repo, saved, true))
+	}
+	if p.Mode != "baseline" {
+		cp := &syncCheckpoint{Sync: p, Ref: ref}
+		cp.Digest = cp.seal(tr)
+		tr.PendingSync = cp
+		if e = t.save(w); e != nil {
+			return result, errors.Join(e, w.restore(g, t.ID, in.Repo, saved, true))
+		}
+	}
 	switch strategy {
 	case "ff-only":
 		_, e = g.run("merge", "--ff-only", sha)
 	case "rebase":
 		args := []string{"rebase", "--no-autostash", "--no-update-refs"}
-		if replay {
-			args = append(args, "--onto", sha, tr.Origin.Tip)
+		if p.Replay != "" {
+			// Preserve one-to-one ordering, including equivalent patches that
+			// become empty. Never move a ref owned by another task.
+			args = append(args, "--merge", "--no-fork-point", "--no-rebase-merges", "--no-autosquash", "--keep-empty", "--empty=keep", "--reapply-cherry-picks", "--onto", sha, p.Replay)
 		} else {
 			args = append(args, sha)
 		}
@@ -286,10 +276,18 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if branch, e := g.branch(); e != nil || branch != tr.Branch {
 		return result, errors.New("同步后工作树分支异常")
 	}
+	applied, e := p.appliedAfter(g, current)
+	if e != nil {
+		return result, e
+	}
 	if e = w.restore(g, t.ID, in.Repo, saved, false); e != nil {
 		return result, e
 	}
-	tr.syncedTo(in, sha)
+	tr.PendingSync = nil
+	tr.syncedTo(p, applied)
+	if o := tr.Origin; o != nil {
+		result["parent_tip"], result["applied_tip"], result["synced_main"] = o.Tip, o.boundary(), o.Main
+	}
 	result["after"] = current
 	result["restored"] = saved.Stash != ""
 	if e = t.save(w); e != nil {

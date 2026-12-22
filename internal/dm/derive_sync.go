@@ -1,75 +1,189 @@
 package dm
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
-func (tr *taskRepo) syncedTo(in syncArgs, sha string) {
-	tr.Synced = sha
-	if o := tr.Origin; o != nil && o.Resolution == "" {
-		if in.ParentVersion != "" {
-			o.Tip = sha
-		} else {
-			o.Landed = sha
+func (o *taskOrigin) validVersions() bool {
+	return objectID(o.Tip) && (o.Landed == "" || objectID(o.Landed)) &&
+		(o.Main == "" || objectID(o.Main) && o.Landed == "") &&
+		(o.Applied == "" || objectID(o.Applied) && (o.Main != "" || o.Landed != ""))
+}
+
+func (o *taskOrigin) boundary() string {
+	if o.Applied != "" {
+		return o.Applied
+	}
+	return o.Tip
+}
+
+// Main and the source boundary are independent until the source actually
+// lands. In particular, merging main into a task never satisfies its MR.
+func (tr *taskRepo) syncedTo(p syncPlan, applied string) {
+	o := tr.Origin
+	tr.Synced = p.Base
+	switch p.Mode {
+	case "pending", "combined":
+		o.Main = p.Base
+		if applied != "" {
+			o.Applied = applied
+		}
+		if p.Mode == "pending" {
+			tr.Synced = o.boundary()
+		}
+	case "parent":
+		o.Tip = p.Base
+		o.Applied = ""
+	case "landing":
+		o.Landed, o.Main = p.Base, ""
+		// A merge preserves the physical parent prefix in the child's history.
+		if p.Action == "rebase" || p.Action == "ff-only" {
+			o.Applied = ""
 		}
 	}
 }
 
-// A normal sync follows the actual delivery target once the parent landed.
-// Parent updates are opt-in, even if the two tasks were created together.
-func (w *workspace) syncDestination(t task, in syncArgs, r repository, original, g git) (string, bool, error) {
+func (w *workspace) syncDestination(t task, in syncArgs, r repository, original, g git, p *syncPlan) error {
 	tr := t.Repos[in.Repo]
 	o := tr.Origin
-	if o == nil || o.Resolution != "" || o.Landed != "" {
+	p.Mode = "baseline"
+	var e error
+	if o == nil || o.Resolution == "independent" || o.Landed != "" {
 		if in.ParentVersion != "" || in.ReplayFrom != "" {
-			return "", false, errors.New("没有待同步的父任务")
+			return errors.New("没有待同步的父任务")
 		}
 		if o != nil {
-			sha, e := w.formalBase(in.Repo, tr, original)
-			return sha, false, e
+			p.Base, e = w.targetBase(in.Repo, tr, r, original)
+		} else {
+			p.Base, e = w.baseID(in.Repo, r, original, tr.Base)
 		}
-		sha, e := w.baseID(in.Repo, r, original, tr.Base)
-		return sha, false, e
+		return e
 	}
-	var sha string
-	var e error
+	p.Source, p.ParentTip, p.Applied, p.Main = o.Task, o.Tip, o.boundary(), o.Main
 	if in.ParentVersion != "" {
-		req := repoRequest{Version: in.ParentVersion}
-		if req.Version != "pushed" && req.Version != "remote" && req.Version != "local" {
-			return "", false, errors.New("仅能同步已提交的父版本")
+		if o.Resolution == "inherit" {
+			return errors.New("一并交付范围已确认，不能自动跟入新的父版本")
+		}
+		if in.ParentVersion != "pushed" && in.ParentVersion != "remote" && in.ParentVersion != "local" {
+			return errors.New("仅能同步已提交的父版本")
 		}
 		next := &preparedRepo{taskRepo: &taskRepo{}}
-		if err := w.deriveRepo(t, in.Repo, req, next, original); err != nil {
-			return "", false, err
+		if e = w.deriveRepo(t, in.Repo, repoRequest{Version: in.ParentVersion}, next, original); e != nil {
+			return e
 		}
-		sha = next.Start
+		p.Mode, p.Base = "parent", next.Start
+		if p.Base != o.Tip {
+			if older, err := g.ancestor(p.Base, o.Tip); err != nil || older {
+				return errors.New("父任务版本比已带入的提交更早，请先核实")
+			}
+		}
+		if p.Base == o.Tip && o.Applied != "" {
+			return errors.New("已经带入该父版本，不需要重复同步")
+		}
 	} else {
-		sha, e = w.formalBase(in.Repo, tr, original)
+		p.Base, e = w.targetBase(in.Repo, tr, r, original)
 		if e != nil {
-			return "", false, e
+			return e
 		}
-		if ready, err := w.landed(in.Repo, tr, g, sha); err != nil || !ready {
-			return "", false, errors.New("来源尚未核实合入，请先核实正式目标或指定 parent_version")
+		if o.Main != "" {
+			if ok, err := g.ancestor(o.Main, p.Base); err != nil || !ok {
+				return errors.New("正式目标不包含上次已同步的主干，请核对历史")
+			}
+		}
+		landed, err := w.sourceLanded(in.Repo, tr, g, p.Base)
+		if err != nil {
+			return err
+		}
+		if !landed {
+			p.Mode = "pending"
+			if o.Resolution == "inherit" {
+				p.Mode = "combined"
+			}
+			if in.ReplayFrom != "" {
+				return errors.New("来源尚未合入，不能跳过父提交")
+			}
+			if ok, err := g.ancestor(o.boundary(), p.Before); err != nil || !ok {
+				return errors.New("派生分界已变化，请先核实同步记录")
+			}
+			return nil
+		}
+		p.Mode = "landing"
+	}
+
+	if ok, err := g.ancestor(o.boundary(), p.Before); err != nil || !ok {
+		return errors.New("派生分界已变化")
+	}
+	included, err := g.ancestor(o.boundary(), p.Base)
+	if err != nil {
+		return err
+	}
+	if !included {
+		p.Rewritten = true
+		p.Replay = o.boundary()
+	}
+	return nil
+}
+
+// For a private stack count the inherited prefix, never infer the split
+// from messages, path names or the parent's current (possibly newer) tip.
+func (g git) linearRange(from, head, boundary string) (int, int, error) {
+	raw, e := g.run("rev-list", "--reverse", "--parents", from+".."+head)
+	if e != nil {
+		return 0, 0, e
+	}
+	prev, count, inherited := from, 0, 0
+	for line := range strings.Lines(raw) {
+		row := strings.Fields(line)
+		if len(row) != 2 || row[1] != prev {
+			return 0, 0, errors.New("派生历史含合并提交或分界不连续，请选 merge 或人工核对")
+		}
+		count++
+		prev = row[0]
+		if prev == boundary {
+			inherited = count
 		}
 	}
-	included, e := g.ancestor(o.Tip, sha)
-	if e != nil || included {
-		return sha, false, e
+	if prev != head || boundary != "" && inherited == 0 {
+		return 0, 0, errors.New("无法定位实际带入的父提交")
 	}
-	// A shared branch can incorporate the verified landing by merge without
-	// rewriting its already published commits. Never merge an unverified
-	// replacement parent through this exception.
-	sharedMerge := in.ParentVersion == "" && in.Strategy == "merge"
-	if in.ReplayFrom != o.Tip || in.Strategy != "rebase" && !sharedMerge {
-		return "", false, errors.New("需核实历史改写并指定实际父提交 replay_from 和同步策略")
+	return count, inherited, nil
+}
+
+func (p *syncPlan) privateReplay(g git) error {
+	var parent string
+	if p.Mode == "pending" || p.Mode == "combined" {
+		fork, err := g.run("merge-base", "--all", p.Applied, p.Base)
+		if err != nil || !objectID(fork) {
+			return errors.New("无法确定唯一的主干分叉点")
+		}
+		p.Replay, parent = fork, p.Applied
+	} else if p.Mode == "landing" || p.Mode == "parent" {
+		p.Replay = p.Applied
 	}
-	ok, e := g.ancestor(o.Tip, "HEAD")
-	if e != nil || !ok {
-		return "", false, errors.New("派生分界已变化")
+	if p.Replay == "" {
+		return nil
 	}
-	if sharedMerge {
-		return sha, true, nil
+	var err error
+	p.Count, p.Inherited, err = g.linearRange(p.Replay, p.Before, parent)
+	return err
+}
+
+func (p syncPlan) appliedAfter(g git, head string) (string, error) {
+	if p.Action != "rebase" || p.Replay == "" {
+		return "", nil
 	}
-	if merges, err := g.run("rev-list", "--merges", o.Tip+"..HEAD"); err != nil || merges != "" {
-		return "", false, errors.New("派生历史含合并提交或无法核实，先人工确认")
+	count, _, err := g.linearRange(p.Base, head, "")
+	if err != nil || count != p.Count {
+		return "", errors.New("变基提交范围异常，请先核对同步记录")
 	}
-	return sha, true, nil
+	if p.Inherited == 0 {
+		return "", nil
+	}
+	list, err := g.run("rev-list", "--reverse", p.Base+".."+head)
+	commits := strings.Fields(list)
+	if err != nil || len(commits) != count || p.Inherited > count || p.Inherited < 0 {
+		return "", errors.New("未能验证变基后的父提交")
+	}
+	return commits[p.Inherited-1], nil
 }

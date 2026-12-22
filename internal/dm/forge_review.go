@@ -319,8 +319,20 @@ func (f forge) review(w *workspace, t task) (any, error) {
 	if !objectID(actualBase) {
 		return nil, errors.New("未核实当前目标版本")
 	}
-	if tr.Origin != nil && d.Target != tr.Delivery.Target && actualBase != tr.Origin.Tip {
-		return nil, errors.New("来源远端版本已变，请先核实增量")
+	if o := tr.Origin; o != nil && d.Target != tr.Delivery.Target {
+		if actualBase != o.Tip {
+			return nil, errors.New("来源远端版本已变，请先核实增量")
+		}
+		if o.Main != "" {
+			g, err := w.checkout(t, a.Repo, false)
+			if err != nil {
+				return nil, err
+			}
+			included, err := g.ancestor(o.Main, actualBase)
+			if err != nil || !included || o.Applied != "" {
+				return nil, errors.New("已单独同步主干，请先核实本地增量或向正式目标发起完整草稿")
+			}
+		}
 	}
 	if tr.Origin != nil && !a.Draft {
 		g, err := w.checkout(t, a.Repo, false)

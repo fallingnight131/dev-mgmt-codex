@@ -8,14 +8,17 @@ import (
 	"strings"
 )
 
-// Start never changes. Tip is the last parent commit actually incorporated.
-// The regular Base and Delivery.Target continue to describe the formal line.
+// Tip is always the commit on the parent's line, including when a private
+// rebase gives its copy in the child a different ID (Applied). Main records
+// the formal baseline brought in while the dependency is still outstanding.
 type taskOrigin struct {
 	Task       string   `json:"task"`
 	Branch     string   `json:"branch"`
 	Source     string   `json:"source"`
 	Version    string   `json:"version"`
 	Tip        string   `json:"tip"`
+	Applied    string   `json:"applied_tip,omitempty" yaml:"applied_tip,omitempty"`
+	Main       string   `json:"synced_main,omitempty" yaml:"synced_main,omitempty"`
 	Files      []string `json:"files,omitempty" yaml:"files,omitempty"`
 	Carry      string   `json:"carry_sha256,omitempty" yaml:"carry_sha256,omitempty"`
 	Landed     string   `json:"landed,omitempty" yaml:"landed,omitempty"`
@@ -110,6 +113,9 @@ func (w *workspace) deriveRepo(t task, id string, in repoRequest, p *preparedRep
 	}
 	if prior == nil || (prior.Retired && in.Version != "pushed" && in.Version != "remote") || p.basis.Missing {
 		return errors.New("来源仓库或正式基线不可用")
+	}
+	if prior.PendingSync != nil {
+		return errSyncPending
 	}
 	version := in.Version
 	if version == "" {

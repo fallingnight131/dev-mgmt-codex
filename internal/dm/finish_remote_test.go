@@ -47,6 +47,10 @@ func TestTaskNaturalLanguageHint(t *testing.T) {
 		"基于产品选型创建新任务":              "task sources",
 		"这个 workitem 基于当前任务另开一个分支": "task sources",
 		"结束产品选型任务":                 "task close",
+		"让选型提速同步到最新主干":             "git sync-plan",
+		"帮 B 变基到 main，父任务还没合":      "task dependency",
+		"把主干合进当前分支":                "已共享保留历史",
+		"这样可以 rebase 吗":            "只咨询",
 		"将1002任务完结":                "task archived",
 		"只归档选型任务，保留分支":             "记忆",
 	} {

@@ -10,6 +10,7 @@ import (
 )
 
 type taskRepo struct {
+	PendingSync   *syncCheckpoint   `json:"pending_sync,omitempty" yaml:"pending_sync,omitempty"`
 	Origin        *taskOrigin       `json:"origin,omitempty" yaml:"origin,omitempty"`
 	ReviewTarget  string            `json:"review_target,omitempty" yaml:"review_target,omitempty"`
 	ReviewHead    string            `json:"review_head,omitempty" yaml:"review_head,omitempty"`
@@ -77,7 +78,7 @@ func (w *workspace) task(id string) (task, error) {
 		if err := valid(rid); err != nil || r == nil {
 			return t, errors.New("任务仓库记录损坏")
 		}
-		if o := r.Origin; o != nil && (t.Parent == "" || o.Task != t.Parent || !objectID(o.Tip) || !objectID(r.Start) || o.Landed != "" && !objectID(o.Landed) || !slices.Contains([]string{"", "independent", "inherit"}, o.Resolution)) {
+		if o := r.Origin; o != nil && (t.Parent == "" || o.Task != t.Parent || !objectID(r.Start) || !o.validVersions() || !slices.Contains([]string{"", "independent", "inherit"}, o.Resolution)) {
 			return t, errors.New("派生任务来源、版本或交付范围异常")
 		}
 	}
@@ -147,6 +148,9 @@ func (w *workspace) checkout(t task, id string, write bool) (git, error) {
 		return git{}, errors.New("该工作树已暂时释放，请先 task resume")
 	}
 	if write {
+		if r.PendingSync != nil {
+			return git{}, errSyncPending
+		}
 		if w.Actor == "" || r.Owner != w.Actor {
 			return git{}, errors.New("WRITER_MISMATCH 仅该工作树负责会话可写")
 		}

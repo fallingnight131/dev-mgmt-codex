@@ -21,6 +21,9 @@ func (w *workspace) checkBinding(t task, id string, g git) error {
 		return e
 	}
 	tr := t.Repos[id]
+	if tr.PendingSync != nil {
+		return errSyncPending
+	}
 	r, _, e := w.repo(id)
 	if e != nil {
 		return e
@@ -116,6 +119,21 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 	args := []string{"log", "--format=%H%x00%s", "--no-show-signature", head}
 	if upstream != "" {
 		args = append(args, "^"+upstream)
+	}
+	if o := tr.Origin; o != nil && o.Main != "" && o.Resolution == "" {
+		if included, e := g.ancestor(o.Main, head); e != nil || !included {
+			return nil, errors.New("已同步主干不在当前分支，请核对实际范围")
+		}
+		args = append(args, "^"+o.Main)
+	}
+	// A published B can retain a copy of A even after a squash or merge on
+	// the formal line. Never report that old prefix as B's own commits.
+	if o := tr.Origin; o != nil && o.Landed != "" && o.Resolution == "" {
+		if known, err := g.rev(o.boundary()); err != nil {
+			return nil, err
+		} else if known != "" {
+			args = append(args, "^"+known)
+		}
 	}
 	changes, e := g.run(args...)
 	if e != nil {
