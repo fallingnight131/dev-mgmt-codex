@@ -64,11 +64,11 @@ func TestOpsReuseVerified(t *testing.T) {
 	spec, e := w.spec("local")
 	must(t, e)
 	src := s.file(meta + "/operations/scripts/" + spec.Services["web"].Actions["start"][0])
-	f, e := os.OpenFile(src, os.O_APPEND|os.O_WRONLY, 0600)
-	must(t, e)
-	_, e = f.Write([]byte("test-only script replacement"))
-	must(t, e)
-	must(t, f.Close())
+	// Replace the executable as a new file. Linux can still hold the last
+	// probe's executable open for a moment after the process exits.
+	must(t, replaceFile(src, []byte("test-only script replacement"), func(path string) error {
+		return os.Chmod(path, 0700)
+	}))
 	review := resolve(a, "review_required")
 	if !strings.Contains(fmt.Sprint(review["changed"]), "script/") {
 		t.Fatal(review)
