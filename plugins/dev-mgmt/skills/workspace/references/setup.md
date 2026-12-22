@@ -4,7 +4,7 @@
 
 安装、升级、迁移、重装或核实现有安装后，从实际安装副本运行 `doctor hooks`，把版本、安装路径和 `data.hooks` 的核对结果告诉用户。已信任时无需重复操作。按 `events` 仅提醒尚未信任或有变更的项，说明受影响的自动功能和「设置 → Hooks」或 CLI 的 `/hooks`。由用户核对 `dev-mgmt@dev-mgmt-codex` 的来源和命令，自己决定信任。保留已禁用项，缺失或无法读取时如实说明并提供核对入口。不代为批准，不以安装成功推断已信任，不在日常对话重复提醒。普通 `doctor` 不查询信任状态。
 
-v0.5.0 沿用 v0.4.1 的三项 Hook 命令，新增提交前审查提示，Windows 使用宿主 PowerShell 直接启动随包程序。安装后以 `doctor hooks` 为准，未通过审核的事件走手动路径。升级时提醒旧脚本先调用 `git precommit`，按[提交流程](delivery.md#创建正式提交)为 `git commit` 补充 `review`。已有项目升级无需重做初始化，不擅自修改团队 AGENTS.md 或移动文件。
+v0.6.0 沿用 v0.5.0 的三项 Hook 命令，增加派生和完结意图提示，Windows 使用宿主 PowerShell 直接启动随包程序。安装后以 `doctor hooks` 为准，未通过审核的事件走手动路径。升级时检查旧脚本的 [task close 与 task archived 参数及依赖登记](tasks.md#旧项目和中断恢复)。提醒旧脚本先调用 `git precommit`，按[提交流程](delivery.md#创建正式提交)为 `git commit` 补充 `review`。已有项目升级无需重做初始化，不擅自修改团队 AGENTS.md 或移动文件。
 
 ## 确定根和身份
 

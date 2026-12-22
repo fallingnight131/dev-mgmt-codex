@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 type Object = map[string]any
 type empty struct{}
