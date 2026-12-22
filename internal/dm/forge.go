@@ -55,6 +55,8 @@ func (c platformCLI) call(method, path string, payload any, dst any) error {
 }
 
 type forgeArgs struct {
+	Draft        bool   `json:"draft"`
+	ReviewTarget string `json:"review_target"`
 	Repo         string `json:"repo"`
 	ID           string `json:"id"`
 	Host         string `json:"host"`

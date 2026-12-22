@@ -16,24 +16,27 @@ func TestCloseTask(t *testing.T) {
 	if len(plan["blocked"].([]any)) > 0 {
 		t.Fatal(plan)
 	}
+	confirm := s.finishInput("1", "single", false)
 	p := filepath.Join(s.tree("1", "web"), "important.ignored")
 	write(t, p, "local user data")
-	confirm := Object{"id": "1", "plan": plan["plan"], "confirm": true, "idle": true, "summary": "任务没有后续工作，已核对"}
 	s.fail("lead", "task close", confirm)
 	if !exists(p) {
 		t.Fatal("lost ignored file")
 	}
 	must(t, os.Remove(p))
-	s.ok("lead", "task close", confirm)
+	ar := s.archiveInput(confirm)
+	if !exists(s.tree("1", "web")) {
+		t.Fatal("removed before desktop receipt")
+	}
+	s.fail("lead", "task archived", a)
+	done := s.ok("lead", "task archived", ar)
 	if exists(s.tree("1", "web")) || !exists(s.tree("2", "web")) || !exists(s.file("repos/web")) {
 		t.Fatal("wrong cleanup")
 	}
-	s.fail("lead", "task archived", a)
-	done := s.ok("lead", "task archived", Object{"id": "1", "receipts": Object{"dev-1": "mock archived"}})
-	if done["state"] != "closed" {
+	if done["stage"] != "done" || s.task("1").State != "closed" {
 		t.Fatal(done)
 	}
-	s.ok("lead", "task archived", a)
+	s.ok("lead", "task archived", ar)
 	d := s.tree("2", "web")
 	write(t, filepath.Join(d, "file.txt"), "unpublished")
 	gitTest(t, d, "add", ".")

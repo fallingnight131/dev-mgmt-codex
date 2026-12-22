@@ -1,0 +1,322 @@
+package dm
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type dependencyArgs struct {
+	ID       string `json:"id"`
+	Repo     string `json:"repo"`
+	Action   string `json:"action"`
+	Evidence string `json:"evidence"`
+	Plan     string `json:"plan"`
+	Confirm  bool   `json:"confirm"`
+}
+
+// A task can be closed locally while the platform review remains open.
+// An ancestor in the actual destination is stronger evidence than a task flag.
+func (w *workspace) landed(id string, tr *taskRepo, g git, base string) (bool, error) {
+	o := tr.Origin
+	if o == nil || o.Resolution != "" {
+		return true, nil
+	}
+	if !objectID(base) || !objectID(o.Tip) {
+		return false, errors.New("缺少正式目标或来源版本")
+	}
+	if o.Landed != "" {
+		return g.ancestor(o.Landed, base)
+	}
+	if included, e := g.ancestor(o.Tip, base); e != nil || included {
+		return included, e
+	}
+	parent, e := w.task(o.Task)
+	if e != nil {
+		return false, e
+	}
+	a := parent.Repos[id]
+	if a == nil || a.Merged == "" || a.Delivery.Target != tr.Delivery.Target || a.Remotes["target"] != tr.Remotes["target"] {
+		return false, nil
+	}
+	if a.Pushed != o.Tip {
+		if contains, err := g.ancestor(o.Tip, a.Pushed); err != nil || !contains {
+			return false, err
+		}
+	}
+	return g.ancestor(a.Merged, base)
+}
+
+func (w *workspace) formalBase(id string, tr *taskRepo, g git) (string, error) {
+	r, _, e := w.repo(id)
+	if e != nil {
+		return "", e
+	}
+	name := tr.Delivery.Target
+	if tr.Base == tr.Delivery.Target || tr.Base == tr.Delivery.TargetRemote+"/"+name {
+		name = tr.Base
+	} else if tr.Delivery.TargetRemote != "" {
+		name = tr.Delivery.TargetRemote + "/" + name
+	}
+	return w.baseID(id, r, g, name)
+}
+
+func (w *workspace) deliveryReady(t task, id string, g git) error {
+	tr := t.Repos[id]
+	if tr.Origin == nil || tr.Origin.Resolution != "" {
+		return nil
+	}
+	base, e := w.formalBase(id, tr, g)
+	if e != nil {
+		return e
+	}
+	ready, e := w.landed(id, tr, g, base)
+	if e != nil {
+		return e
+	}
+	if !ready {
+		return fmt.Errorf("依赖 %s 尚未核实合入，可推送自己的分支或创建草稿", tr.Origin.Task)
+	}
+	if tr.Origin.Landed == "" {
+		if contains, err := g.ancestor(tr.Origin.Tip, base); err != nil || !contains {
+			return errors.New("父提交已改写，请先核对差异并同步正式目标")
+		}
+	}
+	return nil
+}
+
+func (w *workspace) sourceHead(p task, id string, g git) (string, error) {
+	tr := p.Repos[id]
+	if tr == nil {
+		return "", errors.New("来源仓库记录缺失")
+	}
+	if tr.Retired {
+		var r retire
+		if e := w.read("tasks/"+p.ID+"/retire/"+id+".yaml", &r); e != nil || r.Branch != tr.Branch || !objectID(r.Head) {
+			return "", errors.New("未核实来源的最后版本")
+		}
+		return r.Head, nil
+	}
+	head, e := g.rev("refs/heads/" + tr.Branch)
+	if e != nil || head == "" || tr.Parked != "" && head != tr.Parked {
+		return "", errors.New("来源分支异常，需核对登记版本")
+	}
+	return head, nil
+}
+
+// Only a deliberate, reviewable decision can widen a child's delivery scope.
+// The parent relation stays intact for historical queries.
+func taskDependency(w *workspace, a dependencyArgs) (any, error) {
+	t, e := w.task(a.ID)
+	if e != nil {
+		return nil, e
+	}
+	if e = w.taskRole(t, "primary"); e != nil {
+		return nil, e
+	}
+	g, e := w.checkout(t, a.Repo, false)
+	if e != nil {
+		return nil, e
+	}
+	tr := t.Repos[a.Repo]
+	o := tr.Origin
+	if o == nil {
+		return nil, errors.New("该仓库没有派生版本")
+	}
+	p, e := w.task(o.Task)
+	if e != nil {
+		return nil, e
+	}
+	parent := p.Repos[a.Repo]
+	if parent == nil {
+		return nil, errors.New("来源仓库记录缺失")
+	}
+	head, e := g.rev("HEAD")
+	if e != nil {
+		return nil, e
+	}
+	base, e := w.formalBase(a.Repo, tr, g)
+	if e != nil {
+		return nil, e
+	}
+	landed, e := w.landed(a.Repo, tr, g, base)
+	if e != nil {
+		return nil, e
+	}
+	latest, err := w.sourceHead(p, a.Repo, g)
+	if err != nil && a.Action == "inherit" {
+		return nil, err
+	}
+	others, e := w.descendants(p.ID)
+	if e != nil {
+		return nil, e
+	}
+	out := Object{"id": t.ID, "revision": t.Rev, "repo": a.Repo, "origin": o, "start": tr.Start, "parent_revision": p.Rev, "parent_head": latest, "parent_pushed": parent.Pushed, "parent_issues": p.Issues, "parent_descendants": others, "parent_review": parent.Review, "parent_state": p.State, "head": head, "target": tr.Delivery.Target, "target_sha": base, "review_target": tr.ReviewTarget, "satisfied": landed}
+	if a.Action == "" || a.Action == "status" {
+		return out, nil
+	}
+	if e = w.require("primary"); e != nil {
+		return nil, e
+	}
+	if a.Evidence == "" || safeText(a.Evidence) != nil || tr.Merged != "" || !canRoute(t) || o.Resolution != "" {
+		return out, errors.New("请核实未交付任务及脱敏后的范围、验证和用户决定")
+	}
+	contains, e := g.ancestor(o.Tip, head)
+	if e != nil {
+		return out, e
+	}
+	switch a.Action {
+	case "inherit":
+		if !contains || latest == "" {
+			return out, errors.New("子任务未包含来源版本")
+		}
+		if ok, err := g.ancestor(o.Tip, latest); err != nil || !ok {
+			return out, errors.New("来源历史已变化，先复核实际交接范围")
+		}
+		if ok, err := g.ancestor(latest, head); err != nil || !ok {
+			return out, errors.New("来源有新提交，先核对补入范围")
+		}
+		if parent.Pushed != "" && parent.Pushed != latest {
+			if ok, err := g.ancestor(parent.Pushed, head); err != nil || !ok {
+				return out, errors.New("仍有未纳入的父任务推送版本")
+			}
+		}
+		if !parent.Retired && parent.Parked == "" {
+			pg, err := w.checkout(p, a.Repo, false)
+			if err != nil {
+				return out, err
+			}
+			if clean, err := pg.clean(true); err != nil || !clean {
+				return out, errors.New("来源仍有未处理的本地文件")
+			}
+		}
+	case "independent":
+		if contains {
+			return out, errors.New("子分支仍包含原提交，请先单独剥离并验证")
+		}
+		if ok, err := g.ancestor(base, head); err != nil || !ok {
+			return out, errors.New("请先基于正式目标复核独立提交")
+		}
+	default:
+		return out, errors.New("未知依赖处置")
+	}
+	out["action"], out["evidence"] = a.Action, a.Evidence
+	plan := fingerprint(out)
+	out["plan"] = plan
+	if !a.Confirm {
+		return out, nil
+	}
+	if plan != a.Plan {
+		return out, errors.New("PLAN_CHANGED 依赖范围已变化")
+	}
+	o.Resolution, o.Evidence = a.Action, a.Evidence
+	if a.Action == "independent" {
+		tr.Synced = base
+	} else {
+		// In a combined delivery A is now part of the change. Future syncs
+		// compare with the common formal base, not the inherited tip.
+		common, err := g.run("merge-base", base, head)
+		if err != nil || !objectID(common) {
+			return out, errors.New("无法核实共同交付基线")
+		}
+		o.Tip, tr.Synced = latest, common
+	}
+	return t, t.save(w)
+}
+
+// Someone may have fetched or merged the parent outside this CLI. Do
+// not classify those extra parent commits as part of the child's own work.
+func (w *workspace) checkSourceRange(id string, tr *taskRepo, g git, head string) error {
+	o := tr.Origin
+	if o == nil {
+		return nil
+	}
+	if o.Landed != "" {
+		if ok, err := g.ancestor(o.Landed, head); err != nil || !ok {
+			return errors.New("正式同步边界已变化，请核实实际版本")
+		}
+		return nil
+	}
+	if o.Resolution == "independent" {
+		return nil
+	}
+	p, e := w.task(o.Task)
+	if e != nil {
+		return e
+	}
+	latest, e := w.sourceHead(p, id, g)
+	if e != nil || latest == o.Tip {
+		return nil
+	} // A's branch need not exist for B to publish.
+	if ref, err := g.rev(latest); err != nil || ref == "" {
+		return nil
+	}
+	common, e := g.run("merge-base", "--all", head, latest)
+	if e != nil {
+		return errors.New("请核实与父任务的共同提交")
+	}
+	for _, sha := range strings.Fields(common) {
+		if ok, err := g.ancestor(sha, o.Tip); err != nil || !ok {
+			return errors.New("存在未登记的父任务增量，请先核实 parent_version 或独立交付范围")
+		}
+	}
+	return nil
+}
+
+// Account for *inherited* commits that aren't on the push remote. A new B
+// branch can publish an unpushed A even when its own diff is only one file.
+func inheritedPush(g git, tr *taskRepo, heads map[string]string, head string, out Object) error {
+	o := tr.Origin
+	if o == nil {
+		return nil
+	}
+	if o.Resolution == "independent" {
+		if ok, err := g.ancestor(tr.Synced, head); err != nil || !ok {
+			return errors.New("独立交付基线已变化")
+		}
+	}
+	if o.Landed != "" || o.Resolution == "independent" {
+		if ref, err := g.rev(o.Tip); err == nil && ref == "" {
+			return nil
+		}
+	}
+	contains, e := g.ancestor(o.Tip, head)
+	if e != nil || (!contains && o.Resolution != "independent" && o.Landed == "") {
+		return errors.New("来源边界已变化，请核对同步或独立交付记录")
+	}
+	if !contains {
+		return nil
+	}
+	if o.Resolution == "independent" {
+		if ok, err := g.ancestor(o.Tip, tr.Synced); err != nil || !ok {
+			return errors.New("已剥离的来源提交再次出现，需重新核对交付范围")
+		}
+	}
+	out["from_task"], out["parent_tip"] = o.Task, o.Tip
+	args := []string{"log", "--no-show-signature", "--format=%H%x00%s", o.Tip}
+	for _, ref := range []string{tr.Delivery.Source, o.Source, tr.Delivery.Target} {
+		sha := heads[ref]
+		if sha == "" {
+			continue
+		}
+		if sha == o.Tip {
+			return nil
+		}
+		if known, e := g.rev(sha); e != nil {
+			return e
+		} else if known != "" {
+			args = append(args, "^"+known)
+		}
+	}
+	changes, e := g.run(args...)
+	if e != nil {
+		return e
+	}
+	if strings.Contains(changes, "\x00dev-mgmt: local preview only") || safeText(changes) != nil {
+		return errors.New("来源包含临时快照或敏感内容")
+	}
+	if changes != "" {
+		out["inherited_commits"] = strings.ReplaceAll(changes, "\x00", " ")
+	}
+	return nil
+}

@@ -138,10 +138,9 @@ func TestFigureBlocksLateHistoryArchiveAndTaskRetirement(t *testing.T) {
 		t.Fatal("task closed with pending pictures")
 	}
 	s.ok("writer", "figure save", captureArgs(late))
-	plan = s.ok("lead", "task close", Object{"id": "local"})
-	s.ok("lead", "task close", Object{"id": "local", "plan": plan["plan"], "confirm": true, "idle": true, "summary": "done"})
+	ar := s.archiveInput(s.finishInput("local", "single", false))
 	last := mapsWith(item, "message", "~~~svg\n<svg>last</svg>\n~~~")
 	c = s.ok("writer", "figure collect", last)["added"].([]any)[0].(Object)
-	s.refused("lead", "task archived", Object{"id": "local", "receipts": Object{"writer": "done"}}, "图片")
+	s.refused("lead", "task archived", ar, "图片")
 	s.ok("lead", "figure save", captureArgs(c))
 }

@@ -10,6 +10,10 @@ import (
 )
 
 type taskRepo struct {
+	Origin        *taskOrigin       `json:"origin,omitempty" yaml:"origin,omitempty"`
+	ReviewTarget  string            `json:"review_target,omitempty" yaml:"review_target,omitempty"`
+	ReviewHead    string            `json:"review_head,omitempty" yaml:"review_head,omitempty"`
+	ReviewState   string            `json:"review_state,omitempty" yaml:"review_state,omitempty"`
 	Parked        string            `json:"parked,omitempty" yaml:"parked,omitempty"`
 	Branch        string            `json:"branch"`
 	Base          string            `json:"base"`
@@ -23,6 +27,7 @@ type taskRepo struct {
 	Worktree      string            `json:"worktree"`
 	Delivery      delivery          `json:"delivery"`
 	Pushed        string            `json:"pushed,omitempty"`
+	PushedAt      string            `json:"pushed_at,omitempty" yaml:"pushed_at,omitempty"`
 	Review        string            `json:"review,omitempty"`
 	Merged        string            `json:"merged,omitempty"`
 	Adopted       bool              `json:"adopted"`
@@ -31,6 +36,7 @@ type taskRepo struct {
 	Remotes       map[string]string `json:"remote_hashes,omitempty" yaml:"remote_hashes,omitempty"`
 }
 type task struct {
+	Parent  string               `json:"from_task,omitempty" yaml:"from_task,omitempty"`
 	ID      string               `json:"id"`
 	Title   string               `json:"title"`
 	State   string               `json:"state"`
@@ -64,12 +70,15 @@ func (w *workspace) task(id string) (task, error) {
 	if err := w.read("tasks/"+id+"/task.yaml", &t); err != nil {
 		return t, err
 	}
-	if t.ID != id || t.Rev < 1 {
+	if t.ID != id || t.Rev < 1 || t.Parent != "" && (t.Parent == id || valid(t.Parent) != nil) {
 		return t, errors.New("任务 ID 或版本异常")
 	}
 	for rid, r := range t.Repos {
 		if err := valid(rid); err != nil || r == nil {
 			return t, errors.New("任务仓库记录损坏")
+		}
+		if o := r.Origin; o != nil && (t.Parent == "" || o.Task != t.Parent || !objectID(o.Tip) || !objectID(r.Start) || o.Landed != "" && !objectID(o.Landed) || !slices.Contains([]string{"", "independent", "inherit"}, o.Resolution)) {
+			return t, errors.New("派生任务来源、版本或交付范围异常")
 		}
 	}
 	return t, nil
@@ -189,14 +198,18 @@ func linked(path string, original git, branch string) (git, error) {
 }
 
 type repoRequest struct {
-	Branch     string `json:"branch"`
-	Base       string `json:"base"`
-	BaseChoice string `json:"base_choice,omitempty"`
-	Target     string `json:"target"`
-	Owner      string `json:"owner,omitempty"`
-	AdoptHead  string `json:"adopt_head,omitempty"`
+	Version    string   `json:"from_version,omitempty"`
+	Commit     string   `json:"from_commit,omitempty"`
+	Files      []string `json:"carry_files,omitempty"`
+	Branch     string   `json:"branch"`
+	Base       string   `json:"base"`
+	BaseChoice string   `json:"base_choice,omitempty"`
+	Target     string   `json:"target"`
+	Owner      string   `json:"owner,omitempty"`
+	AdoptHead  string   `json:"adopt_head,omitempty"`
 }
 type createTaskArgs struct {
+	Parent       string                 `json:"from_task,omitempty"`
 	Plan         string                 `json:"plan,omitempty"`
 	NonCode      bool                   `json:"non_code"`
 	ID           string                 `json:"id"`
@@ -357,6 +370,14 @@ func (w *workspace) prepareRepo(t task, id string, in repoRequest, adopt bool) (
 		}
 		tr.StartRef = p.basis.Ref
 	}
+	if (adopt || t.Parent == "") && (in.Version != "" || in.Commit != "" || len(in.Files) > 0) {
+		return nil, errors.New("指定来源版本或文件需通过 from_task 创建派生任务")
+	}
+	if !adopt && t.Parent != "" {
+		if err := w.deriveRepo(t, id, in, p, g); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -482,6 +503,11 @@ func (w *workspace) createTrees(t task) (any, error) {
 			head, err := check.rev("HEAD")
 			if err != nil || head != tr.Start {
 				return t, errors.New("目标分支与预期基线不符，保留工作树等待核对")
+			}
+			if tr.Origin != nil && tr.Origin.Carry != "" {
+				if err := w.applyCarry(t, id, check); err != nil {
+					return t, err
+				}
 			}
 		}
 	}

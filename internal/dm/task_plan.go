@@ -13,12 +13,13 @@ import (
 var englishBranch = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/-]*$`)
 
 type taskBaseline struct {
-	Path      string     `json:"path"`
-	Ref       string     `json:"ref"`
-	Start     string     `json:"start"`
-	Missing   bool       `json:"missing,omitempty"`
-	FetchedAt string     `json:"fetched_at,omitempty"`
-	Latest    *fetchArgs `json:"latest,omitempty"`
+	Origin    *taskOrigin `json:"origin,omitempty"`
+	Path      string      `json:"path"`
+	Ref       string      `json:"ref"`
+	Start     string      `json:"start"`
+	Missing   bool        `json:"missing,omitempty"`
+	FetchedAt string      `json:"fetched_at,omitempty"`
+	Latest    *fetchArgs  `json:"latest,omitempty"`
 }
 
 type preparedRepo struct {
@@ -73,8 +74,17 @@ func planTask(w *workspace, a createTaskArgs) (any, error) {
 // An empty ID is the read-only phase, before allocation and session binding.
 // Pin user-visible scope and Git objects, excluding the eventual writer and ID.
 func (w *workspace) prepareTask(a createTaskArgs, adopt bool) (task, taskPlan, error) {
-	t := task{ID: a.ID, Title: a.Title, State: "creating", Depends: a.Depends, Issues: a.Issues, Repos: map[string]*taskRepo{}}
+	t := task{Parent: a.Parent, ID: a.ID, Title: a.Title, State: "creating", Depends: a.Depends, Issues: a.Issues, Repos: map[string]*taskRepo{}}
 	p := taskPlan{Repos: map[string]repoRequest{}, Bases: map[string]taskBaseline{}}
+	if a.Parent != "" {
+		if adopt || a.NonCode || a.ID == a.Parent || slices.Contains(a.Depends, a.Parent) {
+			return t, p, errors.New("派生任务请单独指定 from_task，不能自引用、接管或重复列入 depends_on")
+		}
+		parent, err := w.task(a.Parent)
+		if err != nil || !canRoute(parent) || parent.State == "pending" {
+			return t, p, errors.New("来源任务不存在或尚未就绪")
+		}
+	}
 	issues := map[string]int{}
 	for _, id := range a.Issues {
 		if _, duplicate := issues[id]; duplicate {
@@ -116,7 +126,7 @@ func (w *workspace) prepareTask(a createTaskArgs, adopt bool) (task, taskPlan, e
 			r.BaseChoice, r.BaseFetchedAt = input.BaseChoice, r.basis.FetchedAt
 		}
 		t.Repos[id] = r.taskRepo
-		p.Repos[id] = repoRequest{Branch: r.Branch, Base: r.Base, Target: r.Delivery.Target}
+		p.Repos[id] = repoRequest{Branch: r.Branch, Base: r.Base, Target: r.Delivery.Target, Version: input.Version, Commit: input.Commit, Files: input.Files}
 		p.Bases[id] = r.basis
 		bindings[id] = Object{"delivery": r.Delivery, "remotes": r.Remotes}
 	}
@@ -130,7 +140,7 @@ func (w *workspace) prepareTask(a createTaskArgs, adopt bool) (task, taskPlan, e
 			return t, p, nil // Can offer a scoped fetch, but no executable plan yet.
 		}
 	}
-	p.Plan = fingerprint(Object{"root": w.Root, "title": a.Title, "requirements": a.Requirements, "dependencies": a.Depends, "issues": issues, "proposal": p, "bindings": bindings})
+	p.Plan = fingerprint(Object{"root": w.Root, "title": a.Title, "requirements": a.Requirements, "from_task": a.Parent, "dependencies": a.Depends, "issues": issues, "proposal": p, "bindings": bindings})
 	return t, p, nil
 }
 
@@ -150,8 +160,11 @@ func (w *workspace) checkBranchOwners(t task) error {
 			if old == nil || old.Retired {
 				continue
 			}
-			if old.Branch == r.Branch {
+			if old.Branch == r.Branch || r.Delivery.Source != "" && r.Delivery.PushRemote == old.Delivery.PushRemote && r.Delivery.Source == old.Delivery.Source {
 				return fmt.Errorf("%s: 分支已登记在任务 %s", id, previous.ID)
+			}
+			if t.Parent != "" && (old.Branch == r.Delivery.Target || old.Delivery.Source != "" && old.Delivery.Source == r.Delivery.Target) {
+				return fmt.Errorf("%s: 正式目标不得指向任务分支", id)
 			}
 			if old.Branch == r.Base && !slices.Contains(t.Depends, previous.ID) {
 				return fmt.Errorf("%s: 基线属于任务 %s，请核实并登记 depends_on", id, previous.ID)

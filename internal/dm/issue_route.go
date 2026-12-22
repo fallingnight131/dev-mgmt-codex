@@ -79,10 +79,10 @@ func routeIssue(w *workspace, a routeArgs) (any, error) {
 		repos := Object{}
 		for id, r := range t.Repos {
 			if !r.Retired {
-				repos[id] = Object{"branch": r.Branch, "base": r.Base, "target": r.Delivery.Target, "owner": r.Owner, "parked": r.Parked != "", "merged": r.Merged}
+				repos[id] = Object{"branch": r.Branch, "base": r.Base, "target": r.Delivery.Target, "owner": r.Owner, "parked": r.Parked != "", "merged": r.Merged, "pushed": r.Pushed, "review": r.Review, "review_state": r.ReviewState}
 			}
 		}
-		candidates = append(candidates, Object{"id": t.ID, "title": t.Title, "state": t.State, "revision": t.Rev, "summary": t.Summary, "repositories": repos, "linked": linked})
+		candidates = append(candidates, Object{"id": t.ID, "title": t.Title, "state": t.State, "revision": t.Rev, "summary": t.Summary, "repositories": repos, "from_task": t.Parent, "linked": linked})
 	}
 	return Object{"issue": i, "candidates": candidates}, nil
 }

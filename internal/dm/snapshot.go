@@ -54,6 +54,12 @@ func (g git) emptyBase() (string, error) {
 }
 
 func (g git) sources(head string, excluded []string) (map[string]string, []string, error) {
+	return g.selectedSources(head, excluded, nil)
+}
+
+// Limit content checks to the files explicitly chosen for a handoff. A
+// separate local change may be sensitive and must not enter this snapshot.
+func (g git) selectedSources(head string, excluded, selected []string) (map[string]string, []string, error) {
 	diff, err := g.run("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", head)
 	if err != nil {
 		return nil, nil, err
@@ -67,6 +73,9 @@ func (g git) sources(head string, excluded []string) (map[string]string, []strin
 	state := map[string]string{}
 	var ignored []string
 	for _, name := range slices.Compact(names) {
+		if selected != nil && !slices.Contains(selected, name) {
+			continue
+		}
 		if protected(name) || slices.Contains(excluded, name) {
 			ignored = append(ignored, name)
 			continue

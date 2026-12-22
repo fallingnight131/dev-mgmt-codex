@@ -161,13 +161,15 @@ func (w *workspace) baseID(id string, r repository, g git, base string) (string,
 }
 
 type syncArgs struct {
-	ID       string `json:"id"`
-	Repo     string `json:"repo"`
-	BaseID   string `json:"base_id"`
-	Strategy string `json:"strategy"`
-	Identity string `json:"identity"`
-	Confirm  bool   `json:"confirm"`
-	Shared   bool   `json:"shared"`
+	ParentVersion string `json:"parent_version"`
+	ReplayFrom    string `json:"replay_from"`
+	ID            string `json:"id"`
+	Repo          string `json:"repo"`
+	BaseID        string `json:"base_id"`
+	Strategy      string `json:"strategy"`
+	Identity      string `json:"identity"`
+	Confirm       bool   `json:"confirm"`
+	Shared        bool   `json:"shared"`
 }
 
 func gitSync(w *workspace, in syncArgs) (any, error) {
@@ -183,7 +185,7 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	sha, e := w.baseID(in.Repo, r, original, tr.Base)
+	sha, replay, e := w.syncDestination(t, in, r, original, g)
 	if e != nil {
 		return nil, e
 	}
@@ -197,12 +199,12 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	result := Object{"id": t.ID, "repo": in.Repo, "before": head, "base_id": sha, "branch": tr.Branch}
 	if included, e := g.ancestor(sha, head); e != nil {
 		return nil, e
-	} else if included {
+	} else if included && (!replay || in.Strategy == "merge") {
 		result["action"] = "unchanged"
-		tr.Synced = sha
+		tr.syncedTo(in, sha)
 		return result, t.save(w)
 	}
-	if tr.Synced != "" {
+	if tr.Synced != "" && !replay {
 		contains, e := g.ancestor(tr.Synced, sha)
 		if e != nil || !contains {
 			return nil, errors.New("新基线不包含此前同步版本，请先核对历史")
@@ -237,6 +239,13 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 			return nil, errors.New("SHARED_BRANCH 已共享分支不自动变基，请确认协作策略")
 		}
 	}
+	if replay && strategy == "merge" {
+		// A squash can make both sides appear to add the same file. Check
+		// before touching the index or stashing the user's local changes.
+		if _, code, err := g.exec(nil, "merge-tree", "--write-tree", head, sha); err != nil || code != 0 {
+			return result, errors.New("MERGE_REVIEW_REQUIRED 正式目标合并存在冲突或无法试算，请核对父版本和子任务增量，未改动工作树")
+		}
+	}
 	if e = g.overlap(sha); e != nil {
 		return nil, e
 	}
@@ -254,7 +263,13 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	case "ff-only":
 		_, e = g.run("merge", "--ff-only", sha)
 	case "rebase":
-		_, e = g.run("rebase", "--no-autostash", "--no-update-refs", sha)
+		args := []string{"rebase", "--no-autostash", "--no-update-refs"}
+		if replay {
+			args = append(args, "--onto", sha, tr.Origin.Tip)
+		} else {
+			args = append(args, sha)
+		}
+		_, e = g.run(args...)
 	case "merge":
 		_, e = g.run("merge", "--no-autostash", "--no-edit", sha)
 	}
@@ -274,7 +289,7 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if e = w.restore(g, t.ID, in.Repo, saved, false); e != nil {
 		return result, e
 	}
-	tr.Synced = sha
+	tr.syncedTo(in, sha)
 	result["after"] = current
 	result["restored"] = saved.Stash != ""
 	if e = t.save(w); e != nil {

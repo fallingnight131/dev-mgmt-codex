@@ -138,13 +138,18 @@ var actions = map[string]handler{
 	"status":              command(status),
 	"task adopt":          command(adoptTask),
 	"task allocate":       command(reserveTask),
-	"task archived":       command(archivedTask),
+	"task archived":       command(archiveFinish),
 	"task attached":       command(attached),
-	"task close":          command(closeTask),
+	"task close":          command(finishTask),
+	"task context":        command(taskContext),
+	"task prune-remote":   command(retireRemote),
 	"task create":         command(createTask),
 	"task handoff":        command(handoffTask),
 	"task park":           command(parkTree),
 	"task plan":           command(planTask),
+	"task sources":        command(taskSources),
+	"task dependency":     command(taskDependency),
+	"task link":           command(linkTask),
 	"task progress":       command(progress),
 	"task recover":        command(recoverTask),
 	"task recovery":       command(recoveryStatus),
@@ -325,7 +330,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		return workspaceAudit(w, a)
 	}
 	var pending error
-	if slices.Contains([]string{"status brief", "rotation check", "rotation decide", "rotation prepare", "rotation accept", "rotation archive", "figure inbox", "figure save", "task close", "session history"}, name) && member(w) == nil {
+	if slices.Contains([]string{"status brief", "rotation check", "rotation decide", "rotation prepare", "rotation accept", "rotation archive", "figure inbox", "figure save", "task close", "task archived", "session history"}, name) && member(w) == nil {
 		pending = w.replayHooks(0)
 		if pending != nil && name != "status brief" && name != "figure inbox" {
 			return nil, pending
@@ -335,7 +340,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if info, ok := result.(Object); ok && pending != nil && err == nil {
 		info["event_error"] = pending.Error()
 	}
-	if err == nil && slices.Contains([]string{"git commit", "git sync", "memory put", "research write", "task close", "task progress"}, name) {
+	if err == nil && slices.Contains([]string{"git commit", "git sync", "memory put", "research write", "task close", "task archived", "task progress"}, name) {
 		w.refreshFigures()
 	}
 	return result, err

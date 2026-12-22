@@ -86,6 +86,9 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 			}
 		}
 	}
+	if hintTask := taskPrompt(a.Prompt); hintTask != "" {
+		hint = strings.TrimSpace(hint + " " + hintTask)
+	}
 	if mentionsCommitRequest(a.Prompt) {
 		hint = strings.TrimSpace(hint + " " + commitHint)
 	}
@@ -122,6 +125,28 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 		hint += " 按 dev-mgmt:workspace 在安全节点用 rotation check，传 prompt_turn=" + a.Turn + "。仅当 claimed=true 时按返回阶段弹框询问一次。明确选择才用 rotation decide，漏答不登记，未经授权不轮换。"
 	}
 	return strings.TrimSpace(hint)
+}
+
+// Routing is deliberately local. A prompt or an attachment never supplies
+// authority to run the action, archive a session or create a branch.
+func taskPrompt(prompt string) string {
+	s := strings.ToLower(prompt)
+	has := func(terms ...string) bool {
+		for _, v := range terms {
+			if strings.Contains(s, v) {
+				return true
+			}
+		}
+		return false
+	}
+	task := has("任务", "分支", "task", "branch", "issue", "work item", "workitem")
+	if task && has("结束", "完结", "收尾", "回收", "归档", "finish", "close", "archive") {
+		return "若用户要求结束任务，使用 dev-mgmt:workspace 的 task close 查看影响并弹框选择全部结束、只结束本任务或归档保留分支。先提取记忆，回读归档后用 task archived 回收。只咨询时不执行。"
+	}
+	if (has("基于", "从当前", "派生", "以当前", "为基线", "based on", "derive", "branch from", "from task") || task && has("从", "基線", "基线", "接着")) && has("创建", "新建", "新开", "开个", "开一", "另开", "派生", "再开", "新任务", "新分支", "create", "branch", "new task") {
+		return "若用户要基于已有任务新建，用 dev-mgmt:workspace 的 task sources 核实来源。工单提炼为新任务，task plan 传 from_task，弹框选已推送、本地提交、最新远端或指定未提交文件。不得改父任务。只咨询时不创建。"
+	}
+	return ""
 }
 
 // The prompt can be quoting another user or describing application latency.

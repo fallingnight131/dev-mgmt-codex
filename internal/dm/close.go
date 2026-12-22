@@ -8,6 +8,7 @@ import (
 )
 
 type closeArgs struct {
+	policy   closePolicy
 	ID       string   `json:"id"`
 	Plan     string   `json:"plan"`
 	Confirm  bool     `json:"confirm"`
@@ -16,16 +17,26 @@ type closeArgs struct {
 	Detached []string `json:"detached"`
 }
 type retire struct {
-	Repo     string `json:"repo"`
-	Branch   string `json:"branch"`
-	Worktree string `json:"worktree"`
-	Head     string `json:"head"`
-	Base     string `json:"base"`
-	Snapshot string `json:"snapshot"`
-	Attached bool   `json:"attached"`
-	Removed  bool   `json:"removed"`
+	BackupRef    string `json:"backup_ref,omitempty" yaml:"backup_ref,omitempty"`
+	Remote       string `json:"remote,omitempty"`
+	RemoteBranch string `json:"remote_branch,omitempty" yaml:"remote_branch,omitempty"`
+	Review       string `json:"review,omitempty"`
+	ReviewState  string `json:"review_state,omitempty" yaml:"review_state,omitempty"`
+	Pushed       string `json:"pushed,omitempty" yaml:"pushed,omitempty"`
+	Target       string `json:"target,omitempty" yaml:"target,omitempty"`
+	Resolution   string `json:"dependency_resolution,omitempty" yaml:"dependency_resolution,omitempty"`
+	Repo         string `json:"repo"`
+	Branch       string `json:"branch"`
+	Worktree     string `json:"worktree"`
+	Head         string `json:"head"`
+	Base         string `json:"base"`
+	Snapshot     string `json:"snapshot"`
+	Attached     bool   `json:"attached"`
+	Removed      bool   `json:"removed"`
 }
 type closePlan struct {
+	Title    string       `json:"title"`
+	Parent   string       `json:"from_task,omitempty" yaml:"from_task,omitempty"`
 	Audit    *auditReport `json:"audit,omitempty"`
 	Plan     string       `json:"plan"`
 	ID       string       `json:"id"`
@@ -36,18 +47,32 @@ type closePlan struct {
 	State    string       `json:"state"`
 }
 
+type closePolicy struct {
+	mode     string
+	preserve bool
+	scope    []string
+}
+
 func (w *workspace) retirement(t task, id string) (retire, error) {
+	return w.retirementFor(t, id, closePolicy{})
+}
+
+func (w *workspace) retirementFor(t task, id string, policy closePolicy) (retire, error) {
 	tr := t.Repos[id]
 	r, g, e := w.repo(id)
 	if e != nil {
 		return retire{}, e
 	}
-	result := retire{Repo: id, Branch: tr.Branch, Worktree: tr.Worktree, Attached: tr.Attached}
+	result := retire{Repo: id, Branch: tr.Branch, Worktree: tr.Worktree, Attached: tr.Attached,
+		Remote: tr.Delivery.PushRemote, RemoteBranch: tr.Delivery.Source, Review: tr.Review, ReviewState: tr.ReviewState, Pushed: tr.Pushed, Target: tr.Delivery.Target}
+	if tr.Origin != nil {
+		result.Resolution = tr.Origin.Resolution
+	}
 	personal, e := w.personalBranch()
 	if e != nil {
 		return result, e
 	}
-	if tr.Branch == r.Primary || tr.Branch == tr.Delivery.Target || tr.Branch == personal || g.branchName(tr.Branch) != nil || tr.Worktree != "worktrees/tasks/"+t.ID+"/"+id {
+	if tr.Branch == r.Primary || tr.Branch == r.Delivery.Target || tr.Branch == r.Base || tr.Branch == tr.Delivery.Target || tr.Branch == personal || g.branchName(tr.Branch) != nil || tr.Worktree != "worktrees/tasks/"+t.ID+"/"+id {
 		return result, errors.New("分支或路径归属不符")
 	}
 	var rec recovery
@@ -76,6 +101,8 @@ func (w *workspace) retirement(t task, id string) (retire, error) {
 		if clean, e := tree.clean(true); e != nil || !clean {
 			return result, errors.New("存在本地文件或忽略文件，需先保存并核对")
 		}
+	} else if tr.Parked != "" && policy.mode != "" && result.Head == tr.Parked {
+		result.Removed = true
 	} else {
 		if t.State != "closing" {
 			return result, errors.New("任务工作树缺失")
@@ -89,11 +116,23 @@ func (w *workspace) retirement(t task, id string) (retire, error) {
 		}
 		result.Removed = true
 	}
-	result.Base, e = w.baseID(id, r, g, tr.Base)
+	if policy.mode == "park" {
+		if result.Head == "" {
+			return result, errors.New("无可恢复的本地分支")
+		}
+		return result, nil
+	}
+	if policy.preserve && result.Head != "" {
+		result.BackupRef = "refs/dev-mgmt/finished/" + t.ID + "/" + result.Head
+	} else if tr.Origin != nil {
+		result.Base, e = w.formalBase(id, tr, g)
+	} else {
+		result.Base, e = w.baseID(id, r, g, tr.Base)
+	}
 	if e != nil {
 		return result, e
 	}
-	if result.Head != "" && (result.Head != tr.Start || tr.Adopted) {
+	if !policy.preserve && result.Head != "" && (result.Head != tr.Start || tr.Adopted) {
 		if tr.Pushed == "" || result.Head != tr.Pushed {
 			return result, errors.New("仍有未核实推送的提交")
 		}
@@ -127,7 +166,11 @@ func (w *workspace) retirement(t task, id string) (retire, error) {
 	return result, e
 }
 func (w *workspace) closePlan(t task) (closePlan, error) {
-	p := closePlan{ID: t.ID, Rev: t.Rev, State: t.State, Blocked: []string{}, Sessions: []string{}, Repos: []retire{}}
+	return w.closePlanFor(t, closePolicy{})
+}
+
+func (w *workspace) closePlanFor(t task, policy closePolicy) (closePlan, error) {
+	p := closePlan{ID: t.ID, Title: t.Title, Parent: t.Parent, Rev: t.Rev, State: t.State, Blocked: []string{}, Sessions: []string{}, Repos: []retire{}}
 	if t.State == "closed" {
 		return p, nil
 	}
@@ -139,7 +182,7 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 		return p, e
 	}
 	for _, item := range all {
-		if item.ID != t.ID && item.State != "closed" && slices.Contains(item.Depends, t.ID) {
+		if item.ID != t.ID && item.State != "closed" && slices.Contains(item.Depends, t.ID) && !slices.Contains(policy.scope, item.ID) {
 			p.Blocked = append(p.Blocked, "依赖任务 "+item.ID)
 		}
 	}
@@ -204,6 +247,13 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 	}
 	for _, item := range s.Others {
 		if item.Task == t.ID && slices.Contains([]string{"development", "review", "troubleshooting"}, item.Role) {
+			experiments, err := w.ownedExperiments(item.ID)
+			if err != nil {
+				return p, err
+			}
+			if len(experiments) > 0 {
+				p.Blocked = append(p.Blocked, item.ID+" 仍有实验工作树")
+			}
 			if err := w.runIdle(item.ID); err != nil {
 				p.Blocked = append(p.Blocked, item.ID+" "+err.Error())
 			}
@@ -226,7 +276,7 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 		if t.Repos[id].Retired {
 			continue
 		}
-		r, err := w.retirement(t, id)
+		r, err := w.retirementFor(t, id, policy)
 		if err != nil {
 			p.Blocked = append(p.Blocked, id+" "+err.Error())
 		}
@@ -243,7 +293,7 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	p, e := w.closePlan(t)
+	p, e := w.closePlanFor(t, in.policy)
 	if e != nil {
 		return nil, e
 	}
@@ -260,6 +310,9 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 		if item.Attached && !slices.Contains(in.Detached, item.Repo) {
 			return p, errors.New("先核实桌面端已解除工作树挂接")
 		}
+	}
+	if e = protectClosure(w, p); e != nil {
+		return p, e
 	}
 	s, e := w.selected()
 	if e != nil {
@@ -278,7 +331,7 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 		return nil, e
 	}
 	for _, r := range p.Repos {
-		current, e := w.retirement(t, r.Repo)
+		current, e := w.retirementFor(t, r.Repo, in.policy)
 		if e != nil || current != r {
 			return p, errors.New("工作树状态已变化，请重新核对")
 		}
@@ -290,10 +343,12 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 		if e != nil {
 			return p, e
 		}
-		if !r.Removed {
+		if !r.Removed || t.Repos[r.Repo].Parked != "" && r.Head != "" {
 			if e = w.save("tasks/"+t.ID+"/retire/"+r.Repo+".yaml", r); e != nil {
 				return p, e
 			}
+		}
+		if !r.Removed {
 			if _, e = g.run("worktree", "remove", path); e != nil {
 				return p, e
 			}

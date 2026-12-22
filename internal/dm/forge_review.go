@@ -79,7 +79,7 @@ func (f forge) normalize(r apiRecord, tr *taskRepo) (reviewArgs, error) {
 	} else if sha == "" && a.Platform == "gitlab" {
 		sha = r.SHA
 	}
-	if r.Source != tr.Delivery.Source || r.Target != tr.Delivery.Target || r.SHA != tr.Pushed || !objectID(r.SHA) {
+	if r.Source != tr.Delivery.Source || !reviewTargetOK(tr, r.Target) || r.SHA != tr.Pushed || !objectID(r.SHA) {
 		return reviewArgs{}, errors.New("实际评审分支、目标或源提交已变化")
 	}
 	return reviewArgs{ID: a.ID, Repo: a.Repo, Platform: a.Platform, Source: r.Source, Target: r.Target, URL: link, Head: r.SHA, State: state, Merged: sha, Evidence: "API GET " + link}, nil
@@ -129,7 +129,7 @@ func forgeReview(w *workspace, a forgeArgs) (any, error) {
 	if e = w.taskRole(t, "primary"); e != nil {
 		return nil, e
 	}
-	g, e := w.checkout(t, a.Repo, false)
+	g, offline, e := w.reviewRepo(t, a.Repo)
 	if e != nil {
 		return nil, e
 	}
@@ -139,7 +139,10 @@ func forgeReview(w *workspace, a forgeArgs) (any, error) {
 		return nil, errors.New("缺少已核实的推送记录")
 	}
 	if a.Action != "read" {
-		if e = w.checkDelivery(t, a.Repo, g); e != nil {
+		if offline {
+			return nil, errors.New("已回收任务只能核实评审回执")
+		}
+		if e = w.checkBinding(t, a.Repo, g); e != nil {
 			return nil, e
 		}
 		if head, e := g.rev("HEAD"); e != nil || head != tr.Pushed {
@@ -199,6 +202,32 @@ func (f forge) review(w *workspace, t task) (any, error) {
 	} else if a.Action != "create" {
 		return nil, errors.New("未找到匹配的开放请求，请核对编号")
 	}
+	if a.ReviewTarget != "" {
+		if !reviewTargetOK(tr, a.ReviewTarget) || (a.Action != "create" && a.Action != "update") {
+			return nil, errors.New("仅可指定来源分支或最终交付目标")
+		}
+		d.Target = a.ReviewTarget
+	} else if num != 0 && observed.Target != "" {
+		d.Target = observed.Target
+	}
+	if a.Action == "merge" && (d.Target != tr.Delivery.Target || a.Draft) {
+		return nil, errors.New("不能把派生任务合入父分支，请先调整评审目标")
+	}
+	if d.Target != tr.Delivery.Target && !a.Draft {
+		return nil, errors.New("指向父分支的请求只能作为草稿")
+	}
+	if a.Draft && num != 0 && observed.State != "draft" {
+		return nil, errors.New("请先在平台确认现有请求处于草稿状态")
+	}
+	if !a.Draft && (tr.Origin != nil || len(t.Depends) > 0) {
+		g, err := w.checkout(t, a.Repo, false)
+		if err != nil {
+			return nil, err
+		}
+		if err = w.checkDelivery(t, a.Repo, g); err != nil {
+			return nil, err
+		}
+	}
 	if a.Verification == "" {
 		return nil, errors.New("请先核对测试、交付差异、依赖和审批状态并提供验证依据")
 	}
@@ -220,12 +249,25 @@ func (f forge) review(w *workspace, t task) (any, error) {
 			return nil, errors.New("请给出核对过的标题和正文")
 		}
 		body["title"] = a.Title
+		if a.Draft && gitlab && !strings.HasPrefix(strings.ToLower(a.Title), "draft:") {
+			body["title"] = "Draft: " + a.Title
+		}
+		if a.Draft && !gitlab && num == 0 {
+			body["draft"] = true
+		}
 		if gitlab {
 			body["description"] = a.Body
 		} else {
 			body["body"] = a.Body
 		}
 		if a.Action == "update" {
+			if a.ReviewTarget != "" {
+				if gitlab {
+					body["target_branch"] = d.Target
+				} else {
+					body["base"] = d.Target
+				}
+			}
 			method = "PATCH"
 			if gitlab {
 				method = "PUT"
@@ -241,7 +283,7 @@ func (f forge) review(w *workspace, t task) (any, error) {
 		}
 	}
 	actualBase := current.Base.SHA
-	if num == 0 || gitlab {
+	if num == 0 || gitlab || observed.Target != d.Target {
 		var branch struct {
 			Commit struct {
 				SHA string
@@ -277,7 +319,19 @@ func (f forge) review(w *workspace, t task) (any, error) {
 	if !objectID(actualBase) {
 		return nil, errors.New("未核实当前目标版本")
 	}
-	scope := Object{"delivery": d, "task_revision": t.Rev, "head": tr.Pushed, "target_sha": actualBase, "updated": current.Updated, "number": num, "title": a.Title, "body_sha256": digest([]byte(a.Body))}
+	if tr.Origin != nil && d.Target != tr.Delivery.Target && actualBase != tr.Origin.Tip {
+		return nil, errors.New("来源远端版本已变，请先核实增量")
+	}
+	if tr.Origin != nil && !a.Draft {
+		g, err := w.checkout(t, a.Repo, false)
+		if err != nil {
+			return nil, err
+		}
+		if base, err := w.formalBase(a.Repo, tr, g); err != nil || base != actualBase {
+			return nil, errors.New("正式目标版本变化，请重新获取并核对实际差异")
+		}
+	}
+	scope := Object{"delivery": d, "draft": a.Draft, "task_revision": t.Rev, "head": tr.Pushed, "target_sha": actualBase, "updated": current.Updated, "number": num, "title": a.Title, "body_sha256": digest([]byte(a.Body))}
 	plan, _, e := f.authorize(w, "review", scope)
 	if e != nil || !a.Confirm {
 		return plan, e
@@ -295,6 +349,9 @@ func (f forge) review(w *workspace, t task) (any, error) {
 	observed, _, e = f.reviewRead(path, num, tr)
 	if e != nil {
 		return plan, e
+	}
+	if observed.Target != d.Target || a.Draft && observed.State != "draft" {
+		return observed, errors.New("评审目标或草稿状态未生效，请核对平台结果")
 	}
 	if a.Action == "merge" && observed.State != "merged" {
 		return observed, errors.New("平台尚未确认合入，请复查状态")

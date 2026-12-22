@@ -8,6 +8,12 @@ import (
 )
 
 type forgeMock struct {
+	child     bool
+	parent    string
+	main      string
+	draft     bool
+	ignore    bool
+	last      Object
 	lab       bool
 	opened    bool
 	failWrite bool
@@ -30,6 +36,11 @@ func (m *forgeMock) call(method, path string, payload any, dst any) error {
 		h := m.head
 		if strings.HasSuffix(path, "/main") {
 			h = strings.Repeat("1", 40)
+			if m.main != "" {
+				h = m.main
+			}
+		} else if m.child && strings.Contains(path, "feat%2F1") {
+			h = m.parent
 		}
 		value = Object{"commit": Object{"sha": h, "id": h}}
 	default:
@@ -38,6 +49,23 @@ func (m *forgeMock) call(method, path string, payload any, dst any) error {
 			m.opened = true
 			if m.failWrite {
 				return errors.New("connection dropped")
+			}
+			if m.child && !strings.HasSuffix(path, "/merge") {
+				p := payload.(Object)
+				m.last = p
+				if !m.ignore {
+					if m.lab {
+						m.draft = strings.HasPrefix(p["title"].(string), "Draft: ")
+					} else if method == "POST" {
+						m.draft = p["draft"] == true
+					}
+					if target, ok := p["target_branch"].(string); ok {
+						m.target = target
+					}
+					if target, ok := p["base"].(string); ok {
+						m.target = target
+					}
+				}
 			}
 			if strings.HasSuffix(path, "/merge") {
 				if payload.(Object)["sha"] != m.head {
@@ -79,6 +107,14 @@ func (m *forgeMock) call(method, path string, payload any, dst any) error {
 				item.Base.SHA = strings.Repeat("1", 40)
 				item.Base.Repo.FullName = "team/project"
 				item.Head.Repo.FullName = item.Base.Repo.FullName
+			}
+			if m.child {
+				item.Draft = m.draft
+				item.Source, item.Head.Ref = "perf/2", "perf/2"
+				item.Base.SHA = m.main
+				if m.target != "main" {
+					item.Base.SHA = m.parent
+				}
 			}
 			if m.merge {
 				item.State = "merged"
