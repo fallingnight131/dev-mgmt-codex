@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.6.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.7.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.6.0_windows_amd64.zip` | `dev-mgmt_0.6.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.6.0_darwin_amd64.zip` | `dev-mgmt_0.6.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.6.0_linux_amd64.zip` | `dev-mgmt_0.6.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.7.0_windows_amd64.zip` | `dev-mgmt_0.7.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.7.0_darwin_amd64.zip` | `dev-mgmt_0.7.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.7.0_linux_amd64.zip` | `dev-mgmt_0.7.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -127,9 +127,11 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。要求提交时让 Agent 先运行插件 `git precommit`，按[提交流程](plugins/dev-mgmt/skills/workspace/references/delivery.md#创建正式提交)核对清单、测试价值和分组。展示前由 Agent 执行 `figure save`，历史图片按授权使用 `figure collect` 补录。直接用 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
 
-v0.6.0 沿用 v0.5.0 的三项钩子命令，增加派生和结束任务的提示。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
+v0.7.0 沿用 v0.6.0 的三项钩子命令，新增同步主干和跟进父任务的提示。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
 
 ### 旧工作区兼容
+
+**v0.7.0 新增派生任务主干同步。** 已用 v0.6.0 登记的 `from_task` 和 `origin.tip` 可以继续使用，无需重新初始化。先完成或妥善恢复进行中的 Git 操作，再让各会话使用同一版本。旧脚本按[同步指南](plugins/dev-mgmt/skills/workspace/references/delivery.md#同步)先做 `git sync-plan`，核对 `fetch_base` 和完整提交号，执行时带回 `plan` 和 `base_id`。等待父任务合入时也能同步，不要再把 `origin.tip` 固定写成 `replay_from`。升级后若出现 `SYNC_PENDING`，先核对本地改动和 `git sync-resume`。避免旧版本写回含新字段的任务记录。
 
 **v0.6.0 调整了任务完结接口。** 无需重新初始化项目。旧脚本先停用「先删除再归档」的顺序，改为 `task close` 选择 `tree`、`single` 或 `park`，确认计划并提交各任务的 `notes` 和会话 `turns`。核实交接文件与真实归档后用 `task archived` 提交票据、轮次、归档和解除挂接回执。缺少回执时保留现场。远端删除单独授权。已有 `depends_on` 不自动转成派生关系，按需用 `task link` 核对来源和起点。见[旧项目和中断恢复](plugins/dev-mgmt/skills/workspace/references/tasks.md#旧项目和中断恢复)。
 
