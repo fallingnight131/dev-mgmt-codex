@@ -97,6 +97,7 @@ var actions = map[string]handler{
 	"init plan":           command(planInit),
 	"init sessions":       command(initSessions),
 	"init recover":        command(recoverRoot),
+	"init runtime":        command(resolveRuntime),
 	"issue draft":         command(issueDraft),
 	"issue link":          command(linkIssue),
 	"issue list":          command(listIssues),

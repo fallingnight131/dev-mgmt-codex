@@ -36,6 +36,9 @@ func moveTarget(name string) bool {
 	if privateFolder(name) {
 		return false
 	}
+	if localTarget(name) {
+		return true
+	}
 	if rest, ok := strings.CutPrefix(name, meta+"/operations/"); ok {
 		return (strings.HasPrefix(rest, "scripts/") || strings.HasPrefix(rest, "runbooks/")) && !protected(rest)
 	}
@@ -103,8 +106,12 @@ func (w *workspace) checkLink(item pathUpdate, dest string, moves []move) (strin
 	return next, nil
 }
 
+func linkExtension(name string) bool {
+	return slices.Contains([]string{".md", ".txt", ".yaml", ".yml", ".toml", ".json", ".ini", ".ps1", ".sh", ".py", ".js", ".ts", ".cmd", ".bat"}, strings.ToLower(filepath.Ext(name)))
+}
+
 func (w *workspace) readLinkFile(name string) ([]byte, os.FileMode, error) {
-	if privateFolder(name) || protected(name) && !moveTarget(name) || strings.Contains(name, `\`) || !slices.Contains([]string{".md", ".txt", ".yaml", ".yml", ".toml", ".json", ".ini", ".ps1", ".sh", ".py", ".js", ".ts", ".cmd", ".bat"}, strings.ToLower(filepath.Ext(name))) {
+	if privateFolder(name) || protected(name) && !moveTarget(name) || strings.Contains(name, `\`) || !linkExtension(name) {
 		return nil, 0, errors.New("仅允许普通工作区文档、脚本与配置中的路径更新")
 	}
 	p, e := w.path(name)
@@ -189,6 +196,9 @@ func validLinkConfig(name string, data []byte) bool {
 func (w *workspace) reviewUpdates(items []pathUpdate, moves []move, j journal) (map[string]reviewedFile, error) {
 	grouped := map[string][]pathUpdate{}
 	for _, item := range items {
+		if strings.HasPrefix(strings.ToLower(item.File), meta+"/local/") {
+			return nil, errors.New("禁止修改本机存储中的既有文件")
+		}
 		if safeObject(item) != nil {
 			return nil, errors.New("路径更新中含敏感信息")
 		}

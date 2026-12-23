@@ -27,7 +27,7 @@ const core = "github.com/fallingnight131/dev-mgmt-codex/internal/dm/"
 type group struct{ name, scope string }
 
 var risks = []group{
-	{"项目迁移、仓库检查与主分支切换", "init init_review init_choices init_root init_relocate init_references init_layout rename_* conventions repo"},
+	{"项目迁移、仓库检查与主分支切换", "init init_review init_choices init_root init_relocate init_references init_layout init_classify init_organize init_links init_runtime rename_* conventions repo"},
 	{"未提交改动保护与恢复", "boundary preserve"},
 	{"Git 提交、同步和推送", "commit commit_* sync sync_* delivery dependency derive_sync"},
 	{"任务接管、工作树创建和交接", "tasks task_plan derive derive_link parking.reserveTask,prerequisite handover.experimentCreate"},

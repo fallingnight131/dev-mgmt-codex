@@ -4,7 +4,7 @@
 
 安装、升级、迁移、重装或核实现有安装后，从实际安装副本运行 `doctor hooks`，把版本、安装路径和 `data.hooks` 的核对结果告诉用户。已信任时无需重复操作。按 `events` 仅提醒尚未信任或有变更的项，说明受影响的自动功能和「设置 → Hooks」或 CLI 的 `/hooks`。由用户核对 `dev-mgmt@dev-mgmt-codex` 的来源和命令，自己决定信任。保留已禁用项，缺失或无法读取时如实说明并提供核对入口。不代为批准，不以安装成功推断已信任，不在日常对话重复提醒。普通 `doctor` 不查询信任状态。
 
-v0.8.0 沿用 v0.7.0 的三项 Hook 命令，更新运行方式核对提示，Windows 使用宿主 PowerShell 直接启动随包程序。安装后以 `doctor hooks` 为准，未通过审核的事件走手动路径。升级前处理未完成的 Git 操作。所有会话切到同一版本，已有派生任务按[同步指南](delivery.md#同步)执行 `git sync-plan`，中断后用 `git sync-resume` 核对。检查旧脚本的 [task close 与 task archived 参数及依赖登记](tasks.md#旧项目和中断恢复)。提醒旧脚本先调用 `git precommit`，按[提交流程](delivery.md#创建正式提交)为 `git commit` 补充 `review`。已有项目升级按[旧项目交接](operations.md#兼容旧项目)用 `ops migrate` 预检，无需重做初始化，不擅自修改团队 AGENTS.md 或移动文件。
+v0.9.0 沿用 v0.8.0 的三项 Hook 命令，Windows 使用宿主 PowerShell 直接启动随包程序。安装后以 `doctor hooks` 为准，未通过审核的事件走手动路径。升级前处理未完成的 Git 操作。所有会话切到同一版本，已有派生任务按[同步指南](delivery.md#同步)执行 `git sync-plan`，中断后用 `git sync-resume` 核对。检查旧脚本的 [task close 与 task archived 参数及依赖登记](tasks.md#旧项目和中断恢复)。提醒旧脚本先调用 `git precommit`，按[提交流程](delivery.md#创建正式提交)为 `git commit` 补充 `review`。已有项目升级按[旧项目交接](operations.md#兼容旧项目)用 `ops migrate` 预检，无需重做初始化，不擅自修改团队 AGENTS.md 或移动文件。
 
 ## 确定根和身份
 
@@ -133,11 +133,11 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 
 ## 归类资料并同步修正引用
 
-先给出「原位置 → 新位置 → 受影响的调用者 → 验证方法」。`layout_review` 仅做盘点，Agent 要检查实际用途并提出可执行的清单，不能因存在引用就把整个目录原样留下。
+先给出「原位置 → 新位置 → 受影响的调用者 → 验证方法」。按 `layout_review` 的 `kind`、`suggested` 和 `parts` 核实用途，混合目录按子项拆分。每个目录最多列出 64 个子项，`truncated` 表示未列全，需补查。存在引用时先给出迁移并修正方案。
 
 - `.agent/` 和 `.workspace/` 等老管理目录先辨明职责。提取旧记忆、待办和有效约定，脚本和手册可按清单归入 `.dev-mgmt/operations/scripts/`、`.dev-mgmt/operations/runbooks/`。不把原始记忆整包当作当前事实。`.workspace/` 自身保持原位，涉及其中的迁移需单独评估。
 - `operations/`、`issues/`、`archives/` 常混有脚本、手册、调研、问题草稿、日志和交付物。按用途拆分，调研归入 `docs/research/`，正式项目文档归入 `docs/`，问题按 `issue draft` 或 `issue put` 登记，成果归入 `artifacts/`。历史证据保留原始语境与路径映射。含秘密或需脱敏的资料不直接归类。
-- `worktrees/` 中已有自定义检出组按 Git 和会话关系逐一处理。`Secrets/` 等私密目录只核对引用和归属，禁止自动读取内容或整目录搬迁。对于确认保留的顶层条目或旧工作树组，用 `retain` 记下脱敏原因。新项目入口和 `README.md` 可留在工作区根。
+- `worktrees/` 中已有自定义检出组按 Git 和会话关系逐一处理。`Secrets/` 等私密目录只核对引用和归属，禁止自动读取内容或整目录搬迁。对拟保留项用 `retain` 提交脱敏理由，仍须逐项询问。新项目入口和 `README.md` 可留在工作区根。
 - 对现用的文档链接、工作区脚本和配置，搜索原路径、相对路径、绝对路径和两种斜杠形式，区分真实调用、示例和历史证据。核实调用时的当前目录。也要检查被移动的文档自身的相对链接。能准确解析时，先展示「移动并修正引用」，再列「调整清单」「保留原位」。调用方有动态拼接、工作区外依赖或业务仓库代码时，另列适用的任务或兼容方案并确认。
 
 例如工作区 `AGENTS.md` 从项目根调用运维脚本，且 `issues/` 只有一份将迁出的文档，`README.md` 引用它一次。按实际项目调整相对路径和正文中的字面量，省略不适用的字段。
@@ -160,6 +160,71 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 `file` 填移动前的文件名。默认按来源文件移动前后各自的父目录解析，确认调用基于工作区根时才用 `workspace_relative: true`。`from` 和 `to` 必须是对应同一迁移对象的完整字面路径，`count` 为已核对的命中数。只处理普通、小于等于 8 MiB 的 UTF-8 工作区文件。只经用户确认改写具体路径，不改变原有规则、脚本逻辑、秘密或业务仓库文件。对于 JSON、YAML，先区分文件中实际的转义字符与传给 CLI 的 JSON 转义。程序在迁移前检查修改结果能否解析，执行后还需复核路径的实际含义。
 
 `paths:update` 先列 `update` 再列 `replan`。单独确认 `layout:empty` 的 `remove` 或 `replan`。后者表示移除相应动作后重做计划。`remove_empty` 只清理已确认、迁出后确实为空的普通顶层目录。不会递归清理隐藏目录或新增文件。执行后复查旧路径残留、链接目标和脚本解析结果。脚本迁移不授予执行权限。若普通迁移中断，保留现场，用相同清单重新计划，按日志核对已完成项和待更新项后再继续。
+
+### 引用和保留的确认
+
+1. 首轮按用途拟好 `moves` 后重跑 `init plan`。查看 `layout_plan.suggested_path_updates`，核对文件、旧路径、新路径、解析基准和次数，补入 `path_updates`。CLI 只给建议，用户确认 `paths:update` 后才改写。已随调用方一同移动且仍然有效的相对路径保持原样。
+2. 自动查找以普通工作区文本及运维脚本、手册为主，最多访问 4096 个条目、256 个文件、共 8 MiB，单文件最多 512 KiB。会跳过 Git 仓库、私密目录、历史备份及生成物等。按 `manual_review` 和实际调用关系补查超限、动态拼接、外部系统、业务仓库和脚本的工作目录。不得将扫描结果当作所有调用者的完整清单。
+3. 确属历史示例等无需改写的候选，在 `keep_links` 中逐个写明 `file`、`from`、`reason`，展示后按用户选择回答 `paths:keep` 的 `keep` 或 `replan`。有实际调用但尚不能修正时，先拆批处理其他项。存在 `layout_plan.blocked` 时先消除阻塞再计划。
+4. 对顶层条目或旧工作树组，先给出可行的「迁移并修正引用」或「拆分后迁移」，再列「留在原位」和「暂缓」。只能保留或另行办理的受保护项要说明边界。每个拟保留路径在 `retain` 中写脱敏原因，逐项弹框，把明确选择写入 `answers` 中对应的 `layout:retain:<路径>`。选 `replan` 时重新拟清单。只有明确的 `retain` 答案会生成带范围摘要、登记会话和时间的回执。可以同屏分题，不能用笼统的初始化确认、Agent 的理由或漏答代填。
+5. 确认范围是迁出后留下的条目。一般目录以直接子项名称与类型核验范围，私密目录及工作树组不遍历内容。相同范围与理由的已确认例外不重复询问。新增子项、保留理由改变或旧版本只有理由时重新核实。已明确迁走的条目从保留清单撤销。
+
+备份、原始业务归档、恢复索引和本地数据快照分别归到 `.dev-mgmt/local/backups/`、`.dev-mgmt/local/snapshots/` 下的具体子路径。核对访问权限、写入者、备份校验值和恢复入口，经 `layout:local` 选择 `move` 后才执行。原件采用同文件系统改名，拒绝合并、覆盖、穿越链接或自动跨卷复制。显式私密目录不通过本流程整包迁移。仍被运行服务使用的数据随运行环境一起交接。备份目录深处发现 Compose 配置或启动入口时也会要求拆分或走运行交接。
+
+**跨系统挂载的限制。** 某些 WSL 挂载的 Windows 盘不支持 Linux 的防覆盖改名。优先在 Windows 端使用 Windows 包处理这些工作区。发生失败时，先回读记录，运行批次按下文回退，普通批次按原清单核实并续办。不要改用强制覆盖、递归删除或跨卷剪切。
+
+## 已接管项目重新整理
+
+安装或升级不触碰现有工作区。旧版 `retained` 仍可查，`review_retention` 表示没有对应的有效确认。主工作会话先执行 `init plan`，输入 `{"reorganize":true}`。首次接管在 `organize` 中处理普通资料，完成基本登记后再用此入口单独办理运行环境。旧版全新、原位或整理式项目都沿用原模式，明确重新整理后按新清单核对目录。
+
+该入口不修改仓库登记、身份、分支、会话、运维配置和任务，也不重新提取历史或重建导航。根仓库、已登记仓库和已登记外部参考按各自的交接流程处理。旧初始化未完成时优先恢复。不要混入 `catalog`、`desktop`、`operations_session` 或规范冲突配置。
+
+下面的 `exports/` 同时含导出包和本机运行目录。本轮只迁出可交付件，用户决定现用环境留在原位。第二轮 `init plan` 可用以下清单。
+
+```json
+{
+  "reorganize":true,
+  "moves":[{"from":"exports/demo.zip","to":"artifacts/exports/demo.zip"}],
+  "path_updates":[{"file":"README.md","from":"exports/demo.zip","to":"artifacts/exports/demo.zip","count":1}],
+  "retain":{"exports":"本轮保留已核对的本机运行目录"}
+}
+```
+
+只有确认修正和保留两项后，才把 `answers` 设为 `{"paths:update":"update","layout:retain:exports":"retain"}`。带原输入、本轮 `plan` 和 `confirm:true` 调用 `init apply`。只回答实际返回的问题。若运行目录稍后也要迁移，可让它暂时处于待处理状态，无需先批准保留。普通整理出现 `pending_layout` 时，按原 `moves` 和 `path_updates` 重新计划并续办，已核验的文件不会重复改写。最后回读 `status`，分别报告迁移、修正、原位保留和待办理清单。
+
+## 运行环境迁移
+
+**先安排停机与回退。** 发现 Compose、原生启动入口、服务配置、本机数据库或实际挂载时，按[运维分派](operations.md#先分派给运维管理会话)核实服务和读写者。先展示维护窗口、调用者、新旧路径、绑定挂载、卷、数据库、启动与回退方案。获得用户授权后由运维执行停机或核实未运行。CLI 不运行项目脚本，不替用户停止、重建或启动容器。避免更改 Compose 项目名或清空卷。
+
+主工作会话单独提交运行批次。运行目录迁到 `.dev-mgmt/local/runtime/<名称>/`，可带关联的本地快照和备份，其他资料、保留和空目录清理分批进行。下面假设运行目录内的 `verify.py` 用相对路径访问快照。仅在实际核实后填写 `offline`，字段填写脱敏摘要，禁止使用示例作为真实回执。
+
+```json
+{
+  "reorganize":true,
+  "containers":true,
+  "moves":[
+    {"from":"demo-local","to":".dev-mgmt/local/runtime/demo-local"},
+    {"from":"snapshots","to":".dev-mgmt/local/snapshots/baseline"}
+  ],
+  "path_updates":[
+    {"file":"demo-local/verify.py","from":"../snapshots/one","to":"../../snapshots/baseline/one","count":1}
+  ],
+  "runtime":{
+    "kind":"compose",
+    "services":["web"],
+    "offline":"运维已确认服务停止并暂停快照写入",
+    "bindings":"保留原项目名，核对网关配置绑定和快照目录",
+    "verify":"校验 Compose 解析结果、实际挂载、健康端点和快照样本",
+    "rollback":"停止新入口，恢复旧路径和配置，按原方案核实服务"
+  }
+}
+```
+
+1. `kind` 支持 `compose`、`docker`、`native`、`mixed`。获准读取本机容器清单时使用 `containers:true`，预检和执行时保持一致。此项会阻止未能核实的引擎和疑似关联的活动容器。未授权时通过运维核实，绝不能把缺少清单当成已停机。程序还检查登记实例、旧服务、验收占用和中断记录。执行时须释放监听锁。
+2. 补齐实际引用后，分别回答 `layout:runtime`、涉及本机资料时的 `layout:local` 以及 `paths:update`，清单变化就重做计划。选择迁移的前两项为 `move`，更换方案为 `replan`。不可精确逆向还原的运行引用需先消除歧义。
+3. 目录移动并不代表服务已验证。用 `init runtime` 不传参数读取当前状态和本会话的 `plan`。`verify` 阶段由运维用 `ops discover`、原项目校验命令和现场证据复核新路径。检查 Compose 项目名、真实挂载源、权限、端口、数据和外部调用，按授权恢复原运行状态。实际未启动时只能报告离线校验的范围，原本在运行且尚未验证恢复的服务保持待办。
+4. 核实通过后，主会话或运维以 `{"action":"verify","plan":"本次摘要","evidence":"已核实的脱敏证据","confirm":true}` 调用 `init runtime`。失败需回退时，由运维先暂停写入和服务，经用户确认后主会话重新取计划，改用 `action:"rollback"` 并提供停机证据。只恢复受控路径和已登记的字面引用，数据内容、进程和外部系统由运维另行复核。遇到原路径重用、用户改写文件或现有服务占用时停止，保留现场。
+5. 中断后先回读。`moving`、`rolling_back` 仅可核实后继续回退，`verifying` 只续办验证登记。多批次修正同一份文档时，回退仅撤销本批次的引用修改，保留前一批的链接和回执。出现 `verified` 或 `rolled_back` 再复查目录和服务，必要时另行确认清理旧空目录。未经回执时 `completion` 仍为 `pending`。
 
 ## 历史与会话
 

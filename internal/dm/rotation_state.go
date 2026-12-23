@@ -185,7 +185,7 @@ func (w *workspace) guardRotation(name string) error {
 	}
 	// Legacy reassignment paths must not acquire a pending writer or transfer
 	// away the coordinator while a cutover is being verified.
-	if slices.Contains([]string{"session transfer", "session bind", "task handoff", "task close", "task archived", "init apply", "init recover"}, name) {
+	if slices.Contains([]string{"session transfer", "session bind", "task handoff", "task close", "task archived", "init apply", "init recover", "init runtime"}, name) {
 		for _, r := range b {
 			if r.transferable() {
 				return errors.New("ROTATION_PENDING 交接期间请勿重复改绑、回收任务或重新初始化")

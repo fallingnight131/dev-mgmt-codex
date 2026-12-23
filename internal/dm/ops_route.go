@@ -102,6 +102,13 @@ func (w *workspace) runningWatchOwner() error {
 }
 
 func (w *workspace) runtimeOwner() error {
+	var j journal
+	if err := optional(w.read(journalFile, &j)); err != nil {
+		return err
+	}
+	if j.Transfer.pending() && j.Transfer.State != "verify" && j.Transfer.State != "verifying" {
+		return errors.New("INIT_RUNTIME_PENDING 运行目录迁移中断，先用 init runtime 核对现场和回退")
+	}
 	var s sessions
 	if e := w.read(sessionsFile, &s); e != nil {
 		return e

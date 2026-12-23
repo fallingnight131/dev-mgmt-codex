@@ -346,6 +346,21 @@ func (w *workspace) discover(in runtimeArgs) (runtimeReport, error) {
 		return d, e
 	}
 	roots := []string{"."}
+	var j journal
+	if err = optional(w.read(journalFile, &j)); err != nil {
+		return d, err
+	}
+	for key, state := range j.Moves {
+		_, path, ok := strings.Cut(key, " -> ")
+		if ok && state == "verified" && strings.HasPrefix(path, localRuntime) && localTarget(path) {
+			if file, e := w.path(path); e == nil {
+				if st, e := os.Lstat(file); e == nil && st.Mode().IsRegular() {
+					path = filepath.ToSlash(filepath.Dir(path))
+				}
+			}
+			roots = append(roots, path)
+		}
+	}
 	for _, id := range keys(c.Repos) {
 		roots = append(roots, c.Repos[id].Path)
 	}

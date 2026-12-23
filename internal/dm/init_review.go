@@ -20,16 +20,18 @@ const (
 var initModes = []string{organizeMode, freshMode, inPlaceMode}
 
 type initReview struct {
-	Updates   map[string]reviewedFile
-	LinkMoves []move
-	Root      *rootLayout
-	Resumed   *rootLayout
-	Plan      string
-	Index     conventionIndex
-	Catalog   catalog
-	Questions []initQuestion
-	Changed   []string
-	Branches  map[string]branchReview
+	Remainder  map[string]string
+	Inspection layoutInspection
+	Updates    map[string]reviewedFile
+	LinkMoves  []move
+	Root       *rootLayout
+	Resumed    *rootLayout
+	Plan       string
+	Index      conventionIndex
+	Catalog    catalog
+	Questions  []initQuestion
+	Changed    []string
+	Branches   map[string]branchReview
 }
 
 type branchReview struct {
@@ -73,9 +75,12 @@ func planInit(w *workspace, a initArgs) (any, error) {
 	if change.State == "moving" {
 		return Object{"root": w.Root, "recovery": change.Layout, "recovery_plan": fingerprint(change), "next": "ROOT_RECOVERY_REQUIRED 先核实清单，由原会话确认后用 init recover 恢复原位，再重新计划。"}, nil
 	}
-	inventory, err := initInventory(w)
-	if err != nil {
-		return nil, err
+	inventory := Object{"root": w.Root, "initialized": w.initialized(), "repositories": map[string]Object{}, "top_level": []string(nil)}
+	if !a.Reorganize {
+		inventory, err = initInventory(w)
+		if err != nil {
+			return nil, err
+		}
 	}
 	p, err := w.reviewInit(a)
 	if err != nil {
@@ -98,7 +103,6 @@ func planInit(w *workspace, a initArgs) (any, error) {
 		"labels": Object{freshMode: "全新初始化，创建标准目录", organizeMode: "整理式初始化，将根仓库迁入 repos 并整理确认项", inPlaceMode: "原位接入，保留现有规范和目录"}}
 	inventory["session_questions"] = desktopQuestions()
 	roots := append([]string{"."}, keys(inventory["repositories"].(map[string]Object))...)
-	inventory["runtime_evidence"] = w.runtimeEvidence(roots, a.Containers)
 	var current journal
 	if err = optional(w.read(journalFile, &current)); err != nil {
 		return nil, err
@@ -107,10 +111,15 @@ func planInit(w *workspace, a initArgs) (any, error) {
 	if current.Mode == "" {
 		current.Mode = organizeMode
 	}
-	inventory["layout_review"], err = w.layoutReview(current)
+	layout, err := w.layoutReview(current)
 	if err != nil {
 		return nil, err
 	}
+	for i := range layout {
+		w.classify(&layout[i], true, &roots)
+	}
+	inventory["layout_review"] = layout
+	inventory["runtime_evidence"] = w.runtimeEvidence(roots, a.Containers)
 	inventory["mode"] = p.Index.Mode
 	inventory["sources"] = p.Index.Sources
 	inventory["changed"] = p.Changed
@@ -121,6 +130,7 @@ func planInit(w *workspace, a initArgs) (any, error) {
 		inventory["relocated_repository"] = p.Resumed
 	}
 	inventory["path_updates"] = p.Updates
+	inventory["layout_plan"] = p.Inspection
 	inventory["plan"] = p.Plan
 	inventory["next"] = "首次接入先弹框选模式。结合规范补齐 catalog、rules 和 conflicts，按选定模式重跑 init plan。逐项弹框确认后将原输入、plan、answers 和 confirm 交给 init apply。"
 	if exists(filepath.Join(w.Root, ".git")) && p.Root == nil && p.Index.Mode != inPlaceMode {
@@ -128,6 +138,12 @@ func planInit(w *workspace, a initArgs) (any, error) {
 	}
 	if p.Resumed != nil && p.Plan == "" {
 		inventory["next"] = "根仓库已迁入 " + p.Resumed.Target + "，请补齐原 catalog、职责和分支设置，继续核对。不要重复移动。"
+	}
+	if a.Reorganize {
+		inventory["reorganize"] = true
+		inventory["next"] = "仅按清单重新整理。核对拆分、引用、运行交接和逐项保留，不重做会话、仓库或身份配置。"
+		delete(inventory, "session_questions")
+		delete(inventory, "mode_question")
 	}
 	return inventory, nil
 }
@@ -141,6 +157,18 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 	var j journal
 	if err = optional(w.read(journalFile, &j)); err != nil {
 		return p, err
+	}
+	if j.Transfer.pending() {
+		return p, errors.New("INIT_RUNTIME_PENDING 先用 init runtime 核实迁移或回退")
+	}
+	if pending := j.PendingLayout; pending != nil {
+		p.Inspection.Pending = pending
+		if !a.Reorganize || a.Runtime != nil || !slices.Equal(pending.Moves, a.Moves) || !slices.Equal(pending.Links, a.PathUpdates) {
+			p.Inspection.Blocked = append(p.Inspection.Blocked, "先用 reorganize 和 pending_layout 的原迁移清单恢复中断，补齐引用和目录决定")
+		}
+	}
+	if a.Runtime != nil && !a.Reorganize {
+		return p, errors.New("运行环境迁移需在接管后单独用 reorganize 计划")
 	}
 	ch, err := w.rootChange()
 	if err != nil {
@@ -167,6 +195,9 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 		}
 	}
 	previous := j.Mode
+	if a.Reorganize && a.Mode != "" && a.Mode != organizeMode {
+		return p, errors.New("仅重新整理时省略 mode，不同时请求原位或全新初始化")
+	}
 	if previous == "" {
 		previous = c.Mode
 	}
@@ -179,11 +210,14 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 	if previous != "" && previous != a.Mode && j.State == "in_progress" {
 		return p, errors.New("已有初始化模式不能在重试时变更")
 	}
-	if err = w.reviewLayout(a, j); err != nil {
-		return p, err
+	if a.Reorganize {
+		if err = w.checkReorganization(a, j); err != nil {
+			return p, err
+		}
+		a.Mode = organizeMode
 	}
-	if len(a.RemoveEmpty) > 0 {
-		p.Questions = append(p.Questions, initQuestion{ID: "layout:empty", Subject: "仅清理迁出后为空的已列目录？", Options: []string{"remove", "replan"}})
+	if err = w.planLayout(a, j, &p); err != nil {
+		return p, err
 	}
 	var bound sessions
 	if a.Desktop != nil || a.Ops != "" {
@@ -214,13 +248,18 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 			return p, err
 		}
 	}
-	c.Mode = a.Mode
+	if !a.Reorganize {
+		c.Mode = a.Mode
+	}
 	c.Extra = append(c.Extra, a.Rules...)
 	slices.Sort(c.Extra)
 	c.Extra = slices.Compact(c.Extra)
-	current, err := w.guideSources(c.Extra)
-	if err != nil {
-		return p, err
+	current := c.Sources
+	if !a.Reorganize {
+		current, err = w.guideSources(c.Extra)
+		if err != nil {
+			return p, err
+		}
 	}
 	for _, rel := range a.Rules {
 		if current[rel] == "" {
@@ -232,6 +271,9 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 	}
 	c.Sources = current
 	p.Index = c
+	if a.Reorganize {
+		p.Index.Mode = organizeMode
+	}
 	if a.Mode == "" {
 		return p, nil
 	}
@@ -285,8 +327,10 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 			return p, nil
 		}
 	}
-	if err = p.reviewQuestions(w, a, cfg); err != nil {
-		return p, err
+	if !a.Reorganize {
+		if err = p.reviewQuestions(w, a, cfg); err != nil {
+			return p, err
+		}
 	}
 	if len(a.PathUpdates) > 0 {
 		if a.Mode != organizeMode || p.Root != nil {
@@ -310,12 +354,20 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 	if len(a.RootKeep) > 0 && p.Root == nil && !resuming {
 		return p, errors.New("root_keep 仅用于整理根仓库")
 	}
+	if err = w.inspectLayout(a, j, &p); err != nil {
+		return p, err
+	}
+	if err = p.validateQuestions(); err != nil {
+		return p, err
+	}
 	if exists(filepath.Join(w.Root, ".git")) && a.Mode != inPlaceMode && p.Root == nil {
 		return p, nil // No executable plan until the actual root checkout is registered.
 	}
 	a.Plan, a.Answers, a.Confirm = "", nil, false
-	a.Containers = false // A read-only inventory never authorizes any runtime change.
-	p.Plan = fingerprint(Object{"root": w.Root, "request": a, "baseline": baseline, "branches": p.Branches, "questions": p.Questions, "relocation": p.Root, "updates": p.Updates})
+	if a.Runtime == nil {
+		a.Containers = false // Optional discovery does not authorize a runtime change.
+	}
+	p.Plan = fingerprint(Object{"root": w.Root, "request": a, "baseline": baseline, "branches": p.Branches, "questions": p.Questions, "relocation": p.Root, "updates": p.Updates, "remainder": p.Remainder, "layout": p.Inspection})
 	return p, nil
 }
 
@@ -417,10 +469,25 @@ func (w *workspace) confirmInit(a initArgs) (initReview, error) {
 	if a.Plan == "" || a.Plan != p.Plan {
 		return p, errors.New("STALE_PLAN 初始化计划缺失或已变化，请重新执行 init plan 并核对选项")
 	}
+	if len(p.Inspection.Blocked) > 0 {
+		return p, fmt.Errorf("INIT_LAYOUT_BLOCKED %s", strings.Join(p.Inspection.Blocked, "，"))
+	}
 	for _, q := range p.Questions {
 		value, ok := a.Answers[q.ID]
 		if !ok || !slices.Contains(q.Options, value) {
 			return p, fmt.Errorf("INIT_CHOICE_REQUIRED %s 需要用户明确选择，不能默认采用推荐项", q.ID)
+		}
+		if strings.HasPrefix(q.ID, "layout:retain:") {
+			if value != "retain" {
+				return p, errors.New("请先按用户选择拆分目录、修正引用并重新计划")
+			}
+			continue
+		}
+		if q.ID == "layout:local" || q.ID == "layout:runtime" {
+			if value != "move" {
+				return p, errors.New("请按选择调整本机资料或运行迁移清单并重新计划")
+			}
+			continue
 		}
 		if q.ID == "layout:empty" {
 			if value != "remove" {
@@ -431,6 +498,12 @@ func (w *workspace) confirmInit(a initArgs) (initReview, error) {
 		if q.ID == "paths:update" {
 			if value != "update" {
 				return p, errors.New("请重新核对迁移与引用更新清单")
+			}
+			continue
+		}
+		if q.ID == "paths:keep" {
+			if value != "keep" {
+				return p, errors.New("请补齐引用修正清单并重新计划")
 			}
 			continue
 		}
@@ -471,7 +544,7 @@ func (w *workspace) reviewMoves(moves []move, j journal) error {
 			return err
 		}
 		first := strings.ToLower(strings.Split(m.From, "/")[0])
-		if strings.ContainsAny(m.From+m.To, `\`) || protected(m.From) || slices.Contains([]string{".workspace", "worktrees", "references", "agents.md", "agents.override.md"}, first) ||
+		if strings.ContainsAny(m.From+m.To, `\`) || protected(m.From) || slices.Contains([]string{".workspace", ".worktrees", "worktrees", "references", "agents.md", "agents.override.md"}, first) ||
 			!moveTarget(m.To) || privateFolder(m.From) {
 			return fmt.Errorf("不能迁移保留路径 %s 或使用无效目标 %s", m.From, m.To)
 		}
@@ -479,7 +552,7 @@ func (w *workspace) reviewMoves(moves []move, j journal) error {
 			path := strings.ToLower(name) + "/"
 			for _, old := range used {
 				if strings.HasPrefix(path, old) || strings.HasPrefix(old, path) {
-					return errors.New("INIT_MOVE_CONFLICT 迁移路径重叠，请选择保留原位或另选目标后重做计划")
+					return errors.New("INIT_MOVE_CONFLICT 迁移路径重叠，请另选目标重做计划或确认保留原位")
 				}
 			}
 			used = append(used, path)
@@ -488,7 +561,7 @@ func (w *workspace) reviewMoves(moves []move, j journal) error {
 			continue
 		}
 		if !exists(src) || exists(dst) || j.Moves[m.From+" -> "+m.To] == "verified" {
-			return fmt.Errorf("INIT_MOVE_CONFLICT %s -> %s 源缺失或目标已存在，请弹框选择保留原位或另选目标后重做计划", m.From, m.To)
+			return fmt.Errorf("INIT_MOVE_CONFLICT %s -> %s 源缺失或目标已存在，请弹框另选目标重做计划或确认保留原位", m.From, m.To)
 		}
 	}
 	return nil

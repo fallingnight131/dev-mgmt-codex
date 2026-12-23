@@ -3,6 +3,7 @@ package dm
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,9 +12,19 @@ import (
 )
 
 type layoutItem struct {
-	Path  string `json:"path"`
-	State string `json:"state"`
-	Note  string `json:"note"`
+	Path      string       `json:"path"`
+	State     string       `json:"state"`
+	Note      string       `json:"note"`
+	Kind      string       `json:"kind,omitempty"`
+	Suggested string       `json:"suggested,omitempty"`
+	Parts     []layoutItem `json:"parts,omitempty"`
+	Truncated bool         `json:"truncated,omitempty"`
+}
+
+type retentionReceipt struct {
+	Scope      string `json:"scope"`
+	RecordedBy string `json:"recorded_by" yaml:"recorded_by"`
+	At         string `json:"at"`
 }
 
 func standardEntry(name string) bool {
@@ -24,7 +35,7 @@ func standardEntry(name string) bool {
 // checkouts are not document trees to scan, move or prune.
 func (w *workspace) layoutReview(j journal) ([]layoutItem, error) {
 	var list []layoutItem
-	if j.Mode != organizeMode {
+	if j.Mode != organizeMode && !j.Reorganized {
 		return list, nil
 	}
 	rootGit := exists(filepath.Join(w.Root, ".git"))
@@ -37,7 +48,7 @@ func (w *workspace) layoutReview(j journal) ([]layoutItem, error) {
 		if standardEntry(name) {
 			continue
 		}
-		item := layoutItem{name, "review", "按用途归类，核对原路径、目标和引用"}
+		item := layoutItem{Path: name, State: "review", Note: "按用途归类，核对原路径、目标和引用"}
 		switch strings.ToLower(name) {
 		case ".agent", ".workspace":
 			item.Note = "核对现行规则与调用，提取记忆和待办，分开迁移脚本、手册和历史证据"
@@ -56,9 +67,7 @@ func (w *workspace) layoutReview(j journal) ([]layoutItem, error) {
 				continue
 			}
 		}
-		if reason := j.Retained[name]; reason != "" {
-			item.State, item.Note = "retained", reason
-		}
+		w.checkRetention(&item, j)
 		if item.State == "review" && d.IsDir() && d.Type()&os.ModeIrregular == 0 {
 			children, err := os.ReadDir(filepath.Join(w.Root, name))
 			if err == nil && len(children) == 0 {
@@ -76,14 +85,12 @@ func (w *workspace) layoutReview(j journal) ([]layoutItem, error) {
 		return nil, err
 	}
 	for _, d := range trees {
-		if slices.Contains([]string{"tasks", "experiments", "preview"}, d.Name()) {
+		if slices.Contains([]string{"tasks", "experiments", "preview", "integration"}, d.Name()) {
 			continue
 		}
 		path := "worktrees/" + d.Name()
-		item := layoutItem{path, "review", "核实现有工作树组和项目脚本，禁止直接剪切"}
-		if reason := j.Retained[path]; reason != "" {
-			item.State, item.Note = "retained", reason
-		}
+		item := layoutItem{Path: path, State: "review", Note: "核实现有工作树组和项目脚本，禁止直接剪切"}
+		w.checkRetention(&item, j)
 		list = append(list, item)
 	}
 	return list, nil
@@ -127,6 +134,100 @@ func (w *workspace) reviewLayout(a initArgs, j journal) error {
 	return nil
 }
 
+// A reason from an older release is useful context, never a user decision.
+// Bind the exception to the planned remainder of a mixed directory. Do not
+// descend into private stores, checkouts or the contents of live databases.
+func (w *workspace) retentionStamp(path, reason string, moves []move) (string, error) {
+	p, err := w.path(path)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Lstat(p)
+	if err != nil {
+		return "", err
+	}
+	var children []string
+	if st.IsDir() && !protected(path) && !privateFolder(path) && !strings.HasPrefix(path, "worktrees/") && !exists(filepath.Join(p, ".git")) {
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			return "", err
+		}
+		for _, d := range entries {
+			name := path + "/" + d.Name()
+			if movedName(name, moves) == name {
+				children = append(children, d.Type().String()+d.Name())
+			}
+		}
+	}
+	return fingerprint([]any{path, reason, st.Mode().Type(), children}), nil
+}
+
+func (w *workspace) checkRetention(item *layoutItem, j journal) {
+	reason := j.Retained[item.Path]
+	if reason == "" {
+		return
+	}
+	item.State, item.Note = "review_retention", "旧理由或范围已变，需重新选择。"+reason
+	if stamp := j.Reviewed[item.Path].Scope; stamp != "" {
+		if current, err := w.retentionStamp(item.Path, reason, nil); err == nil && current == stamp {
+			item.State, item.Note = "retained", reason
+		}
+	}
+}
+
+func (w *workspace) planLayout(a initArgs, j journal, p *initReview) error {
+	if err := w.reviewLayout(a, j); err != nil {
+		return err
+	}
+	if len(a.RemoveEmpty) > 0 {
+		p.Questions = append(p.Questions, initQuestion{ID: "layout:empty", Subject: "仅清理迁出后为空的已列目录？", Options: []string{"remove", "replan"}})
+	}
+	if len(a.Retain) > 0 {
+		p.Remainder = map[string]string{}
+	}
+	for _, path := range slices.Sorted(maps.Keys(a.Retain)) {
+		reason := a.Retain[path]
+		stamp, err := w.retentionStamp(path, reason, a.Moves)
+		if err != nil {
+			return err
+		}
+		p.Remainder[path] = stamp
+		if stamp != j.Reviewed[path].Scope || reason != j.Retained[path] {
+			p.Questions = append(p.Questions, initQuestion{ID: "layout:retain:" + path,
+				Subject: path + " 的剩余内容是否重新规划迁移并修正引用，或确认原位保留？理由为 " + reason, Options: []string{"replan", "retain"}})
+		}
+	}
+	return nil
+}
+
+func (w *workspace) recordLayout(a initArgs, p initReview, j *journal) error {
+	for path := range j.Retained {
+		if movedName(path, a.Moves) != path || slices.Contains(a.RemoveEmpty, path) {
+			delete(j.Retained, path)
+			delete(j.Reviewed, path)
+		}
+	}
+	if len(p.Remainder) == 0 {
+		return nil
+	}
+	if j.Retained == nil {
+		j.Retained = map[string]string{}
+	}
+	if j.Reviewed == nil {
+		j.Reviewed = map[string]retentionReceipt{}
+	}
+	for path, expected := range p.Remainder {
+		reason := a.Retain[path]
+		if stamp, err := w.retentionStamp(path, reason, nil); err != nil || stamp != expected {
+			return fmt.Errorf("STALE_PLAN %s 的保留范围已变化，请重新核对", path)
+		}
+		if a.Answers["layout:retain:"+path] == "retain" {
+			j.Retained[path], j.Reviewed[path] = reason, retentionReceipt{Scope: expected, RecordedBy: w.Actor, At: now()}
+		}
+	}
+	return nil
+}
+
 func (w *workspace) cleanupEmpty(names []string, j *journal) error {
 	for _, name := range names {
 		dir, e := w.path(name)
@@ -148,11 +249,11 @@ func (w *workspace) cleanupEmpty(names []string, j *journal) error {
 }
 
 func completion(j journal, desktop Object, layout []layoutItem) string {
-	if j.State != "configured" || desktop["state"] != "complete" {
+	if j.State != "configured" || desktop["state"] != "complete" || j.Transfer.pending() || j.PendingLayout != nil {
 		return "pending"
 	}
 	for _, item := range layout {
-		if item.State == "review" || item.State == "empty" {
+		if item.State != "retained" {
 			return "pending"
 		}
 	}

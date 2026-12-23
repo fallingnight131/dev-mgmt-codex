@@ -71,7 +71,7 @@ func initInventory(w *workspace) (Object, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if p != w.Root && (privateFolder(rel) || slices.Contains([]string{"archives", ".worktrees", ".workspace"}, strings.ToLower(rel))) {
+			if p != w.Root && (privateFolder(rel) || dataClass(d.Name()) != "" && !exists(filepath.Join(p, ".git")) || slices.Contains([]string{"archives", ".worktrees", ".workspace"}, strings.ToLower(rel))) {
 				return fs.SkipDir
 			}
 			if strings.Count(rel, "/") >= 6 || p != w.Root && slices.Contains([]string{".git", meta, ".codex", "worktrees", "references", "node_modules", "target", "dist", ".venv", "build"}, d.Name()) {
@@ -105,18 +105,25 @@ type move struct {
 	To   string `json:"to"`
 }
 type journal struct {
-	Relocation string            `json:"root_in_progress,omitempty" yaml:"root_in_progress,omitempty"`
-	Retained   map[string]string `json:"retained,omitempty" yaml:"retained,omitempty"`
-	Empty      []string          `json:"removed_empty,omitempty" yaml:"removed_empty,omitempty"`
-	Mode       string            `json:"mode"`
-	Handoffs   map[string]string `json:"handoffs,omitempty" yaml:"handoffs,omitempty"`
-	State      string            `json:"state"`
-	Updates    map[string]string `json:"path_updates,omitempty" yaml:"path_updates,omitempty"`
-	Moves      map[string]string `json:"moves"`
-	Dirty      []string          `json:"dirty_originals" yaml:"dirty_originals"`
-	Updated    string            `json:"updated"`
+	PendingLayout *layoutBatch                `json:"pending_layout,omitempty" yaml:"pending_layout,omitempty"`
+	Transfer      *runtimeTransfer            `json:"runtime_transfer,omitempty" yaml:"runtime_transfer,omitempty"`
+	Reviewed      map[string]retentionReceipt `json:"retain_confirmations,omitempty" yaml:"retain_confirmations,omitempty"`
+	Reorganized   bool                        `json:"reorganized,omitempty" yaml:"reorganized,omitempty"`
+	Relocation    string                      `json:"root_in_progress,omitempty" yaml:"root_in_progress,omitempty"`
+	Retained      map[string]string           `json:"retained,omitempty" yaml:"retained,omitempty"`
+	Empty         []string                    `json:"removed_empty,omitempty" yaml:"removed_empty,omitempty"`
+	Mode          string                      `json:"mode"`
+	Handoffs      map[string]string           `json:"handoffs,omitempty" yaml:"handoffs,omitempty"`
+	State         string                      `json:"state"`
+	Updates       map[string]string           `json:"path_updates,omitempty" yaml:"path_updates,omitempty"`
+	Moves         map[string]string           `json:"moves"`
+	Dirty         []string                    `json:"dirty_originals" yaml:"dirty_originals"`
+	Updated       string                      `json:"updated"`
 }
 type initArgs struct {
+	Reorganize  bool              `json:"reorganize,omitempty"`
+	Runtime     *runtimeHandoff   `json:"runtime,omitempty"`
+	KeepLinks   []linkException   `json:"keep_links,omitempty"`
 	Containers  bool              `json:"containers,omitempty"`
 	Retain      map[string]string `json:"retain,omitempty"`
 	RemoveEmpty []string          `json:"remove_empty,omitempty"`
@@ -208,7 +215,7 @@ func (w *workspace) moveOne(m move, j *journal) error {
 		return err
 	}
 	if err = renameNew(src, dst); err != nil {
-		return err
+		return fmt.Errorf("无法迁移 %s，请核对文件占用、权限和同卷防覆盖改名支持（%w）", k, err)
 	}
 	if !exists(dst) || exists(src) {
 		return errors.New("迁移核验失败")
@@ -405,18 +412,8 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 	if j.Updates == nil {
 		j.Updates = map[string]string{}
 	}
-	if len(a.Retain) > 0 {
-		if j.Retained == nil {
-			j.Retained = map[string]string{}
-		}
-		for rel, reason := range a.Retain {
-			j.Retained[rel] = reason
-		}
-	}
-	for rel := range j.Retained {
-		if movedName(rel, a.Moves) != rel || slices.Contains(a.RemoveEmpty, rel) {
-			delete(j.Retained, rel)
-		}
+	if a.Reorganize {
+		return w.reorganize(a, review, &j)
 	}
 	j.Mode = review.Index.Mode
 	j.Handoffs = map[string]string{}
@@ -466,6 +463,9 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 		return j, err
 	}
 	if err = w.cleanupEmpty(a.RemoveEmpty, &j); err != nil {
+		return j, err
+	}
+	if err = w.recordLayout(a, review, &j); err != nil {
 		return j, err
 	}
 	if err = w.setup(j.Mode); err != nil {
@@ -694,6 +694,12 @@ func (w *workspace) statusSnapshot() (Object, catalog, error) {
 		return nil, c, err
 	}
 	result["layout_review"] = layout
+	if j.Transfer != nil {
+		result["runtime_transfer"] = j.Transfer
+	}
+	if j.PendingLayout != nil {
+		result["pending_layout"] = j.PendingLayout
+	}
 	w.figureStatus(result)
 	result["completion"] = completion(j, result["desktop"].(Object), layout)
 	return result, c, nil

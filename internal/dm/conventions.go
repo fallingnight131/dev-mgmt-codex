@@ -81,7 +81,7 @@ func (w *workspace) guideSources(extra []string) (map[string]string, error) {
 		rel := w.rel(p)
 		skip := privateFolder(rel) || protected(rel) || d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0
 		if d.IsDir() {
-			if skip || slices.Contains([]string{".worktrees", "archives"}, strings.ToLower(rel)) || strings.Count(rel, "/") >= 6 || slices.Contains([]string{".codex", ".workspace", "worktrees", "references", "artifacts", "build", "vendor", ".cache"}, strings.ToLower(d.Name())) {
+			if skip || dataClass(d.Name()) != "" && !exists(filepath.Join(p, ".git")) || slices.Contains([]string{".worktrees", "archives"}, strings.ToLower(rel)) || strings.Count(rel, "/") >= 6 || slices.Contains([]string{".codex", ".workspace", "worktrees", "references", "artifacts", "build", "vendor", ".cache"}, strings.ToLower(d.Name())) {
 				return fs.SkipDir
 			}
 			return nil
@@ -193,14 +193,16 @@ func (c *conventionIndex) remap(moves []move) {
 	// A move may change the depth of a guide. Keep nonstandard paths in the
 	// index even when automatic discovery would no longer find them.
 	for name := range c.Sources {
-		if to := movedName(name, moves); to != name && !slices.Contains(c.Extra, to) {
+		if to := movedName(name, moves); to != name && !protected(to) && !slices.Contains(c.Extra, to) {
 			c.Extra = append(c.Extra, to)
 		}
 	}
 	slices.Sort(c.Extra)
 	mapped := map[string]string{}
 	for path, hash := range c.Sources {
-		mapped[movedName(path, moves)] = hash
+		if name := movedName(path, moves); !protected(name) {
+			mapped[name] = hash
+		}
 	}
 	c.Sources = mapped
 }

@@ -20,12 +20,19 @@ func TestLayoutReview(t *testing.T) {
 		t.Fatal(cli["layout_review"])
 	}
 	kept := map[string]string{".agent": "旧脚本保留入口", ".workspace": "待复核", ".worktrees": "已有检出", "worktrees/ucs-11": "项目明确保留的工作树组", "archives": "历史取证", "operations": "待核对动态调用"}
+	kept["Secrets"] = "受保护，仅确认保留"
 	in := Object{"mode": organizeMode, "retain": kept, "remove_empty": []string{"issues"},
 		"moves":   []move{{"issues/findings.md", "docs/research/review.md"}, {"unfiled.md", "docs/reference.md"}},
 		"desktop": desktopPlan{Title: "rename", Operations: "skip", History: "keep", Inventory: []string{}}}
 	s.fail("lead", "init apply", s.answered(in, nil))
 	s.fail("lead", "init apply", s.answered(in, Object{"layout:empty": "replan"}))
-	a := s.answered(in, Object{"layout:empty": "remove"})
+	answers := Object{"layout:empty": "remove"}
+	s.refused("lead", "init apply", s.answered(in, answers), "layout:retain:")
+	for path := range kept {
+		answers["layout:retain:"+path] = "retain"
+	}
+	s.refused("lead", "init apply", s.answered(in, mapsWith(answers, "layout:retain:operations", "replan")), "拆分")
+	a := s.answered(in, answers)
 	write(t, s.file("issues/new.txt"), "new")
 	s.fail("lead", "init apply", a)
 	if content(t, s.file("issues/new.txt")) != "new" || !exists(s.file("issues/findings.md")) {
