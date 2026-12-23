@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.7.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.8.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.7.0_windows_amd64.zip` | `dev-mgmt_0.7.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.7.0_darwin_amd64.zip` | `dev-mgmt_0.7.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.7.0_linux_amd64.zip` | `dev-mgmt_0.7.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.8.0_windows_amd64.zip` | `dev-mgmt_0.8.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.8.0_darwin_amd64.zip` | `dev-mgmt_0.8.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.8.0_linux_amd64.zip` | `dev-mgmt_0.8.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -127,9 +127,15 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。要求提交时让 Agent 先运行插件 `git precommit`，按[提交流程](plugins/dev-mgmt/skills/workspace/references/delivery.md#创建正式提交)核对清单、测试价值和分组。展示前由 Agent 执行 `figure save`，历史图片按授权使用 `figure collect` 补录。直接用 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
 
-v0.7.0 沿用 v0.6.0 的三项钩子命令，新增同步主干和跟进父任务的提示。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
+v0.8.0 沿用 v0.7.0 的三项钩子命令，更新运维分派提示。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
 
 ### 旧工作区兼容
+
+**v0.8.0 仅按需预览，运行方式按服务保存。** 安装不修改项目，不重启服务。无需重新初始化。所有会话切到同一版本前，先核对正在运行的旧监听器、验收、部署和旧服务。旧程序不会随升级自动退出。对每个已接管项目，按[旧项目交接步骤](plugins/dev-mgmt/skills/workspace/references/operations.md#兼容旧项目)处理。
+
+1. 新程序忽略 `auto_include_new_tasks`，不再维护个人预览主干和汇聚清单。旧的 `preview select`、`preview refresh` 命令已移除。旧全局服务只支持经核对后停止。未指定实例的旧验收申请需明确转到固定实例。
+2. 在目标项目用 `ops migrate` 预检，确认范围、占用及备份后才传回 `plan` 与 `confirm:true`。可暂不清理配置。无需删除历史版本、个人分支、旧副本、脚本或数据。不得仅把 `source: preview` 改名后启动。
+3. 由运维按[服务运行方式](plugins/dev-mgmt/skills/workspace/references/operations.md#识别与选择服务运行方式)执行 `ops discover`，核实已有容器和进程，冲突或缺失时弹框。`ops choose` 只保存选择。项目还需登记服务、适配脚本和实测 `runtime`，审查后重新信任。既有已确认方案不随任务和会话改变。回退插件前先交接新版实例和队列，防止旧程序再次启用旧配置。
 
 **v0.7.0 新增派生任务主干同步。** 已用 v0.6.0 登记的 `from_task` 和 `origin.tip` 可以继续使用，无需重新初始化。先完成或妥善恢复进行中的 Git 操作，再让各会话使用同一版本。旧脚本按[同步指南](plugins/dev-mgmt/skills/workspace/references/delivery.md#同步)先做 `git sync-plan`，核对 `fetch_base` 和完整提交号，执行时带回 `plan` 和 `base_id`。等待父任务合入时也能同步，不要再把 `origin.tip` 固定写成 `replay_from`。升级后若出现 `SYNC_PENDING`，先核对本地改动和 `git sync-resume`。避免旧版本写回含新字段的任务记录。
 
@@ -144,8 +150,6 @@ v0.7.0 沿用 v0.6.0 的三项钩子命令，新增同步主干和跟进父任�
 v0.3.0 增加[项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md)。升级不扫描旧会话，不创建空图册，不重写已有工作区配置。旧工作区未指定 `figures` 时使用默认值。使用图册后，请让各会话统一使用新版 CLI，避免旧版覆写时丢失图册字段。回退前备份 `.dev-mgmt/artifacts/`、`.dev-mgmt/local/figure-inbox*`、`artifacts/figures/` 和关联原件，保留移交记录。旧版不能维护新版图册，禁止用旧 CLI 继续写入含图册数据的成果索引。
 
 已有工作区无需重新初始化。升级按[两阶段轮换策略](plugins/dev-mgmt/skills/workspace/references/rotation.md#判断是否建议轮换)读取旧版 `session_rotation.metrics`。保留 `images` 旧键时，匹配旧模板的阈值对使用新默认值，自定义阈值保留。图片阈值改按含图轮次计算。要显式指定数值，请改用 `image_turns`。配置不会被自动改写。已有计数和用户选择保存在项目内的 `.dev-mgmt/state/session-rotations/activity.yaml`，不读取旧对话。旧版运维计划须由当前运维重新生成并核对授权。升级不会启动或重启业务服务。
-
-从 v0.2.0 起，新工作区默认按需预览。已有项目保留原配置、监听和旧脚本，先让运维核对活动验收、占用、旧部署回执和 `auto_include_new_tasks`。旧版个人集成预览仍可使用。切换多实例前按[运行方案和脚本协议](plugins/dev-mgmt/skills/workspace/references/operations.md)另行适配和复核。禁止把 `source: preview` 直接改名后就运行。升级不会自动创建、覆盖或停止现有实例。回退插件前先由运维核实并按授权交接新版实例和队列，旧 CLI 无法管理这些记录。
 
 已有项目可单独补做交接。需要把原先登记为 `.` 的根仓库迁入 `repos/<仓库ID>/` 时，选择整理式初始化并核对迁移清单。只需同步主会话标题、绑定运维或补做历史交接时，先用 `init sessions` 核对范围和实际回执，无需重复搬迁。
 
