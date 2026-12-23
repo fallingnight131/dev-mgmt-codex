@@ -138,7 +138,13 @@ func progress(w *workspace, in progressArgs) (any, error) {
 		return nil, errors.New("请检查摘要或任务状态")
 	}
 	if in.State != "" {
-		if in.State != "paused" {
+		if in.State == "paused" {
+			for repo := range t.Repos {
+				if err := w.nativeIdle(t.ID, repo); err != nil {
+					return nil, err
+				}
+			}
+		} else {
 			for _, r := range t.Repos {
 				if r.Parked != "" {
 					return nil, errors.New("请先恢复已释放的任务工作树")

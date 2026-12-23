@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const commitHint = "仅在用户本轮明确要求创建 Git 提交时，先读 dev-mgmt:workspace 的 references/delivery.md。由任务负责会话先用插件 git precommit，逐项审查无用代码、脚本、重复或过时测试和弱断言，在授权范围清理并验证。按可独立回退的意图拆分，每组带对应回归测试，逐组用插件 git commit 预检和执行。保留无关改动，禁止绕过审查。咨询、引用、否定或只要求推送时不创建提交。"
+const commitHint = "仅在用户明确要求创建提交时读 dev-mgmt:workspace 的 references/delivery.md。先用 git precommit，审查无用代码、脚本、重复或过时测试和弱断言，按授权清理、验证，按意图拆分并保留对应回归。每组用插件 git commit 预检，历史命中逐项复核，新增误报须用户确认。默认插件提交，已明确授权原生 Git 时按本次范围选 native，交接后由 Agent 提交并用 git commit-record 核验。不要重复索取授权，不自动推送。咨询、引用、否定或只要求推送时不创建提交。"
 
 // A hint can route a request but cannot authorize a commit. The hook does
 // not run Git, retain the prompt, stage files or change any working copy.
@@ -267,11 +267,12 @@ func (f *commitChange) inspectWorktree(path string) (string, error) {
 // Keep evidence with the existing commit receipt. A green test run alone
 // says nothing about whether the assertions exercise the intended behavior.
 type commitReview struct {
-	Scope     string        `json:"scope"`
-	Cleanup   string        `json:"cleanup"`
-	Tests     []testReview  `json:"tests,omitempty"`
-	Split     string        `json:"split"`
-	Remaining []reviewGroup `json:"remaining,omitempty"`
+	Scope     string           `json:"scope"`
+	Secrets   []secretDecision `json:"secrets,omitempty"`
+	Cleanup   string           `json:"cleanup"`
+	Tests     []testReview     `json:"tests,omitempty"`
+	Split     string           `json:"split"`
+	Remaining []reviewGroup    `json:"remaining,omitempty"`
 }
 type testReview struct {
 	File     string `json:"file"`

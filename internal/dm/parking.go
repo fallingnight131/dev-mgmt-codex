@@ -84,6 +84,9 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 	if tr.PendingSync != nil {
 		return nil, errSyncPending
 	}
+	if err := w.nativeIdle(t.ID, in.Repo); err != nil {
+		return nil, err
+	}
 	if tr.Parked != "" {
 		return t, nil
 	}

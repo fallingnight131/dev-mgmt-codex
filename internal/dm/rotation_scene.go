@@ -126,6 +126,9 @@ func rotationTaskReady(t task) bool {
 	return !slices.Contains([]string{"creating", "pending", "closing", "closed"}, t.State)
 }
 func (w *workspace) rotationRecovery(taskID, id string) error {
+	if err := w.nativeIdle(taskID, id); err != nil {
+		return err
+	}
 	var state recovery
 	if e := optional(w.read(recoveryName(taskID, id), &state)); e != nil {
 		return e

@@ -59,6 +59,9 @@ func (w *workspace) retirement(t task, id string) (retire, error) {
 
 func (w *workspace) retirementFor(t task, id string, policy closePolicy) (retire, error) {
 	tr := t.Repos[id]
+	if err := w.nativeIdle(t.ID, id); err != nil {
+		return retire{}, err
+	}
 	if tr.PendingSync != nil {
 		return retire{}, errSyncPending
 	}

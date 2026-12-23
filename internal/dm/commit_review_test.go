@@ -11,7 +11,7 @@ import (
 )
 
 func TestCommitRouting(t *testing.T) {
-	for _, prompt := range []string{"提交", "提交后推送", "帮我提交一下当前代码", "把未提交的代码整理一下再提交并推送", "拆分成几个提交", "提交「产品选型」的修改", "Please git commit the staged changes", "COMMIT and push"} {
+	for _, prompt := range []string{"提交", "提交后推送", "帮我提交一下当前代码", "把未提交的代码整理一下再提交并推送", "拆分成几个提交", "提交「产品选型」的修改", "Please git commit the staged changes", "COMMIT and push", "授权你用原生 Git 把剩下的文件分组提交，先不推送"} {
 		if !mentionsCommitRequest(prompt) {
 			t.Errorf("missed %q", prompt)
 		}
@@ -26,6 +26,10 @@ func TestCommitRouting(t *testing.T) {
 	t.Chdir(s.dir)
 	event := Object{"hook_event_name": "UserPromptSubmit", "cwd": s.dir, "session_id": "lead", "turn_id": "prepare", "prompt": "帮我提交代码 PRIVATE"}
 	if h := hookTest(t, event); h != commitHint || !strings.Contains(h, "git precommit") || strings.Contains(h, "PRIVATE") {
+		t.Fatal(h)
+	}
+	event["prompt"] = "授权你用原生 Git 分组提交，先不推送"
+	if h := hookTest(t, event); !strings.Contains(h, "原生 Git") || !strings.Contains(h, "git commit-record") || !strings.Contains(h, "不自动推送") {
 		t.Fatal(h)
 	}
 	event["prompt"] = "启动后提交"

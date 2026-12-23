@@ -10,18 +10,20 @@ import (
 )
 
 type commitArgs struct {
-	ID           string       `json:"id"`
-	Repo         string       `json:"repo"`
-	Identity     string       `json:"identity"`
-	Language     string       `json:"language,omitempty"`
-	Files        []string     `json:"files"`
-	Staged       bool         `json:"staged"`
-	Title        string       `json:"title"`
-	Body         string       `json:"body"`
-	Verification string       `json:"verification"`
-	Review       commitReview `json:"review"`
-	Plan         string       `json:"plan"`
-	Confirm      bool         `json:"confirm"`
+	ID               string       `json:"id"`
+	Repo             string       `json:"repo"`
+	Identity         string       `json:"identity"`
+	Language         string       `json:"language,omitempty"`
+	Files            []string     `json:"files"`
+	Staged           bool         `json:"staged"`
+	Executor         string       `json:"executor,omitempty"`
+	NativeAuthorized bool         `json:"native_authorized,omitempty"`
+	Title            string       `json:"title"`
+	Body             string       `json:"body"`
+	Verification     string       `json:"verification"`
+	Review           commitReview `json:"review"`
+	Plan             string       `json:"plan"`
+	Confirm          bool         `json:"confirm"`
 }
 
 var conventional = regexp.MustCompile(`^[a-z][a-z0-9-]*\([a-zA-Z0-9_./-]*[a-zA-Z][a-zA-Z0-9_./-]*\)!?: \S[^\r\n]*$`)
@@ -34,6 +36,9 @@ func (w *workspace) writer(id, repo, once string) (task, git, error) {
 	}
 	g, e := w.checkout(t, repo, true)
 	if e != nil {
+		return t, g, e
+	}
+	if e = w.nativeIdle(id, repo); e != nil {
 		return t, g, e
 	}
 	if e = g.idle(); e != nil {
@@ -55,7 +60,7 @@ func (w *workspace) writer(id, repo, once string) (task, git, error) {
 	}
 	return t, g.as(who), nil
 }
-func (g git) intendedFiles(head string) ([]string, string, error) {
+func (g git) intendedFiles(head string, scan *commitScan) ([]string, string, error) {
 	changed, e := g.run("diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff")
 	if e != nil {
 		return nil, "", e
@@ -85,8 +90,8 @@ func (g git) intendedFiles(head string) ([]string, string, error) {
 		if e != nil {
 			return nil, "", e
 		}
-		if secret.Match(blob) {
-			return nil, "", fmt.Errorf("暂存内容含疑似秘密 %s，请脱敏核对来源与基线，保留有效断言，不得改写夹具规避检查", name)
+		if e = scan.inspect(g, name, blob); e != nil {
+			return nil, "", e
 		}
 	}
 	current, e := g.rev("HEAD")
@@ -103,6 +108,12 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 	}
 	if in.Staged == (len(in.Files) > 0) {
 		return nil, errors.New("请在 staged=true 与明确 files 之间选择一项")
+	}
+	if in.Executor == "" {
+		in.Executor = "plugin"
+	}
+	if !slices.Contains([]string{"plugin", "native"}, in.Executor) || (in.Executor == "native") != in.NativeAuthorized {
+		return nil, errors.New("NATIVE_AUTHORIZATION_REQUIRED 默认由插件提交，用户明确授权本次原生 Git 提交后才可同时指定 executor=native 和 native_authorized=true")
 	}
 	r, _, e := w.repo(in.Repo)
 	if e != nil {
@@ -159,6 +170,9 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 	if e = v.validate(in.Review, requested, in.Staged); e != nil {
 		return nil, e
 	}
+	slices.Sort(requested)
+	scan := newCommitScan(head, in, requested)
+	pendingReview := Object{"scope": v.Scope}
 	originalIndex, e := g.run("write-tree")
 	if e != nil {
 		return nil, e
@@ -167,7 +181,7 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 	var list []byte
 	if !in.Staged {
 		unique := map[string]bool{}
-		for _, name := range in.Files {
+		for _, name := range requested {
 			if protected(name) || unique[name] || strings.Contains(name, "\\") {
 				return nil, errors.New("检查文件路径、重复项与敏感文件")
 			}
@@ -176,11 +190,15 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 				return nil, e
 			}
 			if exists(p) {
-				if e = inspectContent(p); e != nil {
+				if e = scan.inspectFile(g, name, p); e != nil {
 					return nil, e
 				}
 			}
 			unique[name] = true
+		}
+		if e = scan.check(in.Review.Secrets, false); e != nil {
+			pendingReview["findings"] = scan.findings
+			return pendingReview, e
 		}
 		idx, e := w.db("cache", token()+".index")
 		if e != nil {
@@ -219,49 +237,106 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 			}
 		}
 	}
-	files, tree, e := temp.intendedFiles(head)
+	files, tree, e := temp.intendedFiles(head, scan)
 	if e != nil {
 		return nil, e
 	}
-	slices.Sort(requested)
+	if in.Staged && tree != originalIndex {
+		return nil, errors.New("REVIEW_CHANGED 暂存区在检查期间变化，请重新核对")
+	}
 	slices.Sort(files)
 	if !slices.Equal(files, requested) {
 		return nil, errors.New("提交路径已变化，请重新运行 git precommit")
 	}
-	result := Object{
-		"task": t.ID, "repo": in.Repo, "branch": branch, "base": head, "index": originalIndex, "tree": tree,
-		"identity": g.who, "language": lang, "title": in.Title, "body": in.Body, "files": files, "staged": in.Staged,
-		"verification": in.Verification, "review": in.Review, "policy": policy,
+	if e = scan.check(in.Review.Secrets, true); e != nil {
+		pendingReview["findings"] = scan.findings
+		return pendingReview, e
 	}
-	plan := fingerprint(result)
-	result["plan"] = plan
+	p := commitPlan{
+		Request: in, Owner: w.Actor, Branch: branch, Base: head, Index: originalIndex,
+		Tree: tree, Identity: *g.who, Language: lang, Files: files, Policy: policy, Findings: scan.findings,
+	}
+	result := p.report()
 	if !in.Confirm {
 		return result, nil
 	}
-	if plan != in.Plan {
+	if result["plan"] != in.Plan {
 		return result, errors.New("PLAN_CHANGED 请重新审查提交范围和身份")
 	}
-	msg := strings.TrimSpace(in.Title) + "\n\n" + strings.TrimSpace(in.Body) + "\n"
-	if _, _, e = temp.exec([]byte(msg), "commit", "--quiet", "-F", "-"); e != nil {
+	if in.Executor == "native" {
+		return p.handoff(w, g, result)
+	}
+	if _, _, e = temp.exec([]byte(p.message()+"\n"), "commit", "--quiet", "-F", "-"); e != nil {
 		return result, e
 	}
 	sha, e := g.rev("HEAD")
 	if e != nil {
 		return result, e
 	}
+	return p.record(w, t, g, sha, result)
+}
+
+// The same reviewed plan is used for both executors. A native handoff
+// stores it before Git runs, so verification can resume after interruption.
+type commitPlan struct {
+	Request                                    commitArgs
+	Owner, Branch, Base, Index, Tree, Language string
+	Identity                                   identity
+	Files                                      []string
+	Policy                                     commitPolicy
+	Findings                                   []secretFinding
+}
+
+func (p commitPlan) report() Object {
+	in := p.Request
+	result := Object{
+		"task": in.ID, "repo": in.Repo, "branch": p.Branch, "base": p.Base, "index": p.Index, "tree": p.Tree,
+		"identity": p.Identity, "language": p.Language, "title": in.Title, "body": in.Body, "files": p.Files, "staged": in.Staged,
+		"verification": in.Verification, "review": in.Review, "policy": p.Policy,
+		"executor": in.Executor, "owner": p.Owner, "native_authorized": in.NativeAuthorized,
+	}
+	if len(p.Findings) > 0 {
+		result["findings"] = p.Findings
+	}
+	result["plan"] = fingerprint(result)
+	return result
+}
+
+func (p commitPlan) message() string {
+	return strings.TrimSpace(strings.TrimSpace(p.Request.Title) + "\n\n" + strings.TrimSpace(p.Request.Body))
+}
+
+func (p commitPlan) record(w *workspace, t task, g git, sha string, result Object) (any, error) {
+	in := p.Request
 	result["commit"] = sha
-	actual, e := g.run("show", "-s", "--format=%T%x00%P%x00%an%x00%ae%x00%cn%x00%ce", sha)
-	expected := strings.Join([]string{tree, head, g.who.Name, g.who.Email, g.who.Name, g.who.Email}, "\x00")
-	if e != nil || actual != expected || sha == head {
+	actual, e := g.run("show", "-s", "--no-show-signature", "--format=%T%x00%P%x00%an%x00%ae%x00%cn%x00%ce", sha)
+	expected := strings.Join([]string{p.Tree, p.Base, p.Identity.Name, p.Identity.Email, p.Identity.Name, p.Identity.Email}, "\x00")
+	if e != nil || actual != expected || sha == p.Base {
 		return result, errors.New("已生成提交，但实际身份、父提交或内容不符，请核查，禁止继续推送")
+	}
+	if in.Executor == "native" {
+		msg, err := g.run("show", "-s", "--no-show-signature", "--format=%B", sha)
+		if err != nil || msg != p.message() {
+			return result, errors.New("原生 Git 提交说明与计划不符，请核查，禁止继续推送")
+		}
 	}
 	if !in.Staged {
 		current, e := g.run("write-tree")
-		if e != nil || current != originalIndex {
-			return result, errors.New("提交后原暂存区已被外部修改，请核对")
+		if e != nil {
+			return result, fmt.Errorf("提交后无法核对原暂存区: %w", e)
 		}
-		if _, _, e = g.exec(list, "restore", "--staged", "--source="+sha, "--pathspec-from-file=-", "--pathspec-file-nul"); e != nil {
-			return result, e
+		if current == p.Index {
+			list := []byte(strings.Join(p.Files, "\x00") + "\x00")
+			if _, _, e = g.exec(list, "restore", "--staged", "--source="+sha, "--pathspec-from-file=-", "--pathspec-file-nul"); e != nil {
+				return result, e
+			}
+		} else {
+			// A previous native receipt attempt may already have aligned
+			// these paths. Never overwrite subsequent edits in the index.
+			diff, err := g.run(append([]string{"diff", "--cached", "--no-ext-diff", "--name-only", "-z", sha, "--"}, p.Files...)...)
+			if in.Executor != "native" || err != nil || diff != "" {
+				return result, errors.New("提交后原暂存区已被外部修改，请核对")
+			}
 		}
 	}
 	if e = w.save("tasks/"+t.ID+"/commits/"+in.Repo+"/"+sha+".yaml", result); e != nil {

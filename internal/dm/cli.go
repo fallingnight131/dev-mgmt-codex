@@ -83,6 +83,7 @@ var actions = map[string]handler{
 	"forge review":        command(forgeReview),
 	"git bind":            command(bindRemote),
 	"git commit":          command(gitCommit),
+	"git commit-record":   command(gitCommitRecord),
 	"git fetch":           command(gitFetch),
 	"git precommit":       command(precommit),
 	"git push":            command(gitPush),
@@ -344,7 +345,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if info, ok := result.(Object); ok && pending != nil && err == nil {
 		info["event_error"] = pending.Error()
 	}
-	if err == nil && slices.Contains([]string{"git commit", "git sync", "git sync-resume", "memory put", "research write", "task close", "task archived", "task progress"}, name) {
+	if err == nil && slices.Contains([]string{"git commit", "git commit-record", "git sync", "git sync-resume", "memory put", "research write", "task close", "task archived", "task progress"}, name) {
 		w.refreshFigures()
 	}
 	return result, err

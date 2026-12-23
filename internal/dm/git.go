@@ -33,7 +33,12 @@ func (g git) as(who identity) git      { g.who = &who; return g }
 func (g git) withIndex(idx string) git { g.index = idx; return g }
 
 var remoteURL = regexp.MustCompile(`(?i)\b(?:https?|ssh)://\S+`)
-var secret = regexp.MustCompile(`(?im)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|glpat-|sk-(?:proj-)?)\w[\w-]{16,}|(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key)["']?\s*[:=]\s*["']?[a-z0-9_+/.-]{8,}|authorization:\s*(?:bearer|basic)\s+\S+`)
+
+const keyMaterial = `-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|glpat-|sk-(?:proj-)?)\w[\w-]{16,}`
+
+// An empty dotenv assignment ends at the newline. In particular, do not
+// consume the name of the next assignment and miss its actual value.
+var secret = regexp.MustCompile(`(?im)` + keyMaterial + `|(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key)["']?[ \t]*(?:=[ \t]*["']?|[:=]\s*["']|:\s*)[a-z0-9_+/.-]{8,}|authorization:\s*(?:bearer|basic)\s+\S+`)
 
 func scrub(b []byte) string {
 	if secret.Match(b) {

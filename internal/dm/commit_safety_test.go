@@ -96,29 +96,37 @@ func TestReviewStagedObjects(t *testing.T) {
 	}
 	stage("main.txt", sampleAssignment+"placeholder")
 	write(t, filepath.Join(p, "main.txt"), "redacted")
-	_, _, e := g.intendedFiles(head)
+	check := func(g git, base string) ([]string, string, error) {
+		scan := newCommitScan(base, commitArgs{}, nil)
+		names, tree, err := g.intendedFiles(base, scan)
+		if err == nil {
+			err = scan.check(nil, true)
+		}
+		return names, tree, err
+	}
+	_, _, e := check(g, head)
 	wantError(t, e, "秘密")
 	gitTest(t, p, "add", "main.txt")
 	for _, cmd := range []string{"diff", "ls-files", "cat-file"} {
-		_, _, e = rejectGit(t, w, 1, cmd).git(p).intendedFiles(head)
+		_, _, e = check(rejectGit(t, w, 1, cmd).git(p), head)
 		wantError(t, e, errInterrupted.Error())
 	}
-	_, _, e = g.intendedFiles("changed")
+	_, _, e = check(g, "changed")
 	wantError(t, e, "分支已变化")
 	fakePath := interceptGit(t, w, 1, func(*exec.Cmd) ([]byte, error) { return []byte("../x\x00"), nil }, "diff")
-	_, _, e = fakePath.git(p).intendedFiles(head)
+	_, _, e = check(fakePath.git(p), head)
 	wantError(t, e, "相对路径")
 	gitTest(t, p, "rm", "-f", "main.txt")
-	names, _, e := g.intendedFiles(head)
+	names, _, e := check(g, head)
 	must(t, e)
 	if len(names) != 1 || names[0] != "main.txt" {
 		t.Fatal("missing staged delete")
 	}
 	gitTest(t, p, "update-index", "--add", "--cacheinfo", "160000,"+head+",nested")
-	_, _, e = g.intendedFiles(head)
+	_, _, e = check(g, head)
 	wantError(t, e, "特殊")
 	stage(".env", "local-only")
-	_, _, e = g.intendedFiles(head)
+	_, _, e = check(g, head)
 	wantError(t, e, "敏感")
 }
 func TestPostCommitFailures(t *testing.T) {
