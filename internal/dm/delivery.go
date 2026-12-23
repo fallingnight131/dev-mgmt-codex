@@ -29,11 +29,11 @@ func (w *workspace) checkBinding(t task, id string, g git) error {
 		return e
 	}
 	d := tr.Delivery
-	personal, e := w.personalBranch()
+	personal, e := w.legacyBranch()
 	if e != nil {
 		return e
 	}
-	if d.Source == r.Primary || d.Source == r.Delivery.Target || d.Source == d.Target || d.Source == personal || strings.HasPrefix(d.Source, "local/") || tr.Branch == personal || g.branchName(d.Source) != nil || g.branchName(d.Target) != nil {
+	if d.Source == r.Primary || d.Source == r.Delivery.Target || d.Source == d.Target || d.Source == personal || strings.HasPrefix(d.Source, "local/") || tr.Branch == personal || strings.HasPrefix(tr.Branch, "local/") || g.branchName(d.Source) != nil || g.branchName(d.Target) != nil {
 		return errors.New("禁止向正式分支、个人主干或未知目标推送")
 	}
 	for _, item := range []struct {

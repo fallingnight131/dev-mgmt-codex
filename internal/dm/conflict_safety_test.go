@@ -111,17 +111,18 @@ func TestConflictPreviewProtection(t *testing.T) {
 	next := []inputTask{{ID: "a", Depends: []string{"new"}}, {ID: "free"}, {ID: "b"}}
 	c := composition{Tasks: next}
 	must(t, w.filterDisputes(&c, blocked))
-	if len(c.Tasks) != 1 || c.Tasks[0].ID != "free" || blocked["a"] == "" || blocked["b"] == "" {
+	if len(c.Tasks) != 3 || c.Tasks[1].ID != "free" || blocked["a"] == "" || blocked["b"] == "" {
 		t.Fatal(c, blocked)
 	}
 	v := previewState{Current: &version{ID: "previous", Input: composition{Tasks: []inputTask{{ID: "a", Depends: []string{"prior"}}}}}}
 	must(t, w.save(previewFile, v))
 	c.Tasks = next
 	must(t, w.filterDisputes(&c, blocked))
-	if len(c.Tasks) != 2 || !slices.Equal(c.Tasks[0].Depends, []string{"prior"}) || c.Tasks[1].ID != "free" {
-		t.Fatal("preview did not retain the last unambiguous input")
+	if len(c.Tasks) != 3 || !slices.Equal(c.Tasks[0].Depends, []string{"new"}) || c.Tasks[1].ID != "free" {
+		t.Fatal("silently substituted an old task snapshot")
 	}
-	brokenRecord(t, w, previewFile, func() error { c.Tasks = next; return w.filterDisputes(&c, blocked) })
+	corruptRecord(t, w, previewFile)
+	must(t, w.filterDisputes(&c, blocked))
 	decision := decisionArgs{ID: d.ID, Revision: d.Revision, Choice: "a", Reason: "reviewed", Confirm: true}
 	_, e = resolveConflict(rejectRecord(t, w, "memory/current/decisions", 1), decision)
 	wantError(t, e, errInterrupted.Error())

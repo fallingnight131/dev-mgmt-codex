@@ -27,7 +27,38 @@
 
 5. **跟踪并汇报。** 保持 ID、目标和摘要不变，用真实 `receipt` 依次登记 `sent`、`started`、`done`。工具超时、会话离线或中途轮换时先查目标会话和现有请求，再决定是否续办。只收到消息不代表启动成功。主会话等运维返回实际进程、端口、健康检查、访问地址及遗留问题，再向用户汇报。已有启动器在运行时交接给运维继续跟踪，禁止重跑或擅自终止。缺工具或授权时保留待办，明确说明当前状态。
 
-CLI 在已绑定运维时会拒绝其他会话调用 `ops resolve`、`ops plan`、`ops apply`、`ops hold`、`ops recover`、`preview watch`、`preview refresh` 和 `preview stop`。禁止绕过检查直接跑脚本、调用 Docker 或借用运维 ID。交接后重新生成运维计划，先前会话和旧版本留下的计划不能直接执行。已有监听在交接期间暂停刷新，验证新绑定后沿用同一进程。若旧版监听无法识别新绑定，先核对 PID 和状态，再由新运维有序接续。
+CLI 在已绑定运维时会拒绝其他会话调用 `ops resolve`、`ops plan`、`ops apply`、`ops hold`、`ops recover`、`preview watch` 和 `preview stop`。禁止绕过检查直接跑脚本、调用 Docker 或借用运维 ID。交接后重新生成运维计划，先前会话和旧版本留下的计划不能直接执行。已有监听在交接期间暂停刷新，验证新绑定后沿用同一进程。若旧版监听无法识别新绑定，先核对 PID 和状态，再由新运维有序接续。
+
+## 识别与选择服务运行方式
+
+收到“启动自建数据库版”，先沿用已确认的 Web、API 和 Worker 运行方式。用户只选了数据库，不能据此把 Docker Worker 改成原生进程。把以下五项分别核对。
+
+| 需要核对的维度 | 配置依据 |
+| --- | --- |
+| 哪份代码 | 本次 `targets[].source`、工作树或已保存版本 |
+| 开发版或测试版 | 方案的 `mode` 标识，如 `development`、`test` |
+| 每项服务在哪台主机 | `services.<服务>.host` 对应 `environments.yaml` |
+| 连哪个数据库 | 方案的 `database` 脱敏别名、依赖的连接引用和实际资源键。别名不提供访问权限，也不代替实际连接校验 |
+| 每项服务怎么运行 | 逐服务的 `native` 本机或目标机进程、`docker` 独立容器、`compose` Compose 服务、`existing` 仅复用外部依赖 |
+
+**首次接管、旧项目首次启动、用户要求切换、方案缺失或与现场不符时**，先读目标方案及运维记忆，再执行 `ops discover`。平时已登记且无歧义的启动直接走 `ops resolve` 和运行计划，避免每轮扫描。示例项目的目标任务为 1001。
+
+```json
+{"profile":"local","tasks":["1001"],"containers":true}
+```
+
+- 查看 `hints` 的相对文件名、行号及服务名，配合 `candidates`、`conflicts`、`review` 和实际规范核对。静态读取工作区、原仓库、指定任务和运维脚本目录中的部分启动文件，如 Dockerfile、Compose、Justfile、Makefile、README、AGENTS 和启动脚本。每个文件不超过 512 KiB，最多 96 个文件。手动复核遗漏、无法读取、动态生成或命名特殊的入口。禁止执行发现的命令来猜运行方式。
+- 允许检查本机 Docker 时传 `containers:true`，读取包含已停止容器的清单。只返回与项目关联的脱敏元数据。`workspace` 来自 Compose 工作目录，`name_only` 仅为同名前缀，需另核归属。`not_checked`、`unavailable` 或 `nonlocal_skipped` 不代表项目使用本机进程。远端服务由运维在相应授权内核实。只发现 Dockerfile 也不能断定某服务应使用 Docker。
+- 对照 `declared`、`selected.services`、`missing` 与现场的进程、容器、端口、挂载、卷、队列、回调及数据。原脚本、旧容器或记忆可以过时。没有已确认选择、多种方式互相矛盾、实际与已选方式不符或需改动选择时，先弹框，只问未确定项。示例选项为「按项目规范，Web/API 原生，Worker 用 Docker，保留自建库」「经核实沿用现有原生 Worker」「自定义或暂缓」。只提供当前确实可行的选项。已确认且仍适用的选择优先，存量线索没有变化时无需重复询问。结果未定时保留现场，禁止自行降级、替换容器或重建数据。
+- 主会话或运维按真实答复执行 `ops choose`。原样带回本次发现用的 `profile`、`tasks`、`containers` 和返回的 `plan`，传这个方案的完整选择。脚本或证据变化引发 `PLAN_CHANGED` 时重新盘点。下例仅适用于已核实有这四项的方案。
+
+```json
+{"profile":"local","tasks":["1001"],"containers":true,"plan":"本次发现返回的 plan","services":{"web":"native","api":"native","worker":"docker","db":"existing"},"confirm":true}
+```
+
+选择保存在 `.dev-mgmt/operations/runtimes/<方案>.yaml`，含服务、确认会话和时间。工作区会话共享，轮换后继续读。服务也可在项目方案中显式声明 `runtime`，两处都填写时必须一致。变更前先处理旧实例和活动验收。`existing` 仅搭配 `source: existing`，对应服务只探测和复用。更换库、主机或版本不自动更换服务运行方式。既有脚本若不支持所选方式，先经授权完善适配，再按 `ops inspect`、`ops trust` 复核脚本、依赖与生效配置。
+
+**停止条件**。`setup_required` 或 `SETUP_REQUIRED` 表示没有可运行服务，允许先保存选择，随后补齐服务清单、主机、依赖、方案及脚本。`needs_choice` 或 `RUNTIME_CHOICE_REQUIRED` 先按上面的流程核实。`RUNTIME_MISMATCH` 保留现场，核实真实进程、容器和脚本的回执。不能把发现线索、成功保存选择、路由结果或 `ready` 当成已启动。禁止在失败后直接执行历史脚本、用 `run` 绕过运维计划或擅自换成另一种启动方式。
 
 ## 由运维选择代码和运行方案
 
@@ -64,6 +95,16 @@ CLI 在已绑定运维时会拒绝其他会话调用 `ops resolve`、`ops plan`�
 - 同仓库多来源才按基线和依赖顺序合并。不同仓库各一份可以直接混用。`fixed:true`、仅提交版、远端或需要构建的方案使用固定内容。核实 `scope.instances[].run.directories` 和 `direct`。固定部分用原生分离 HEAD 工作树 `worktrees/integration/<实例>/<仓库>/`，同实例复用。工作树、依赖、合并或需求冲突未解决时保留原实例，禁止静默移除成员、替换版本或覆盖人工修改。
 - `instance_id` 用稳定的小写标识，最多 64 字节，保留 `legacy`。未传时由目标生成。另开同版本时使用不同 ID。已运行实例按 ID 操作，不按名字、PID 或端口操作。`ops plan` 输入 `{"action":"restart","targets":[{"instance_id":"selection"}]}`。`restart` 沿用已固定版本或原实时工作树，`update` 重新读取已选成员，`stop` 只停受管服务。更换来源或服务范围时另起实例，或确认后先停原实例再重新计划。停止不删除数据。
 
+生成固定版本时，先将预期提交写入 `state/previews/<版本>.yaml`，再逐仓库建立引用。进程中断后带 `preparing` 的记录不能用于启动或清理。核实原始输入未变后，用同样的目标重试 `ops plan`，只补缺失的引用。已有引用或准备记录不符时保留现场，核对各仓库提交，禁止强制重置。
+
+### 仅生成文件预览
+
+文档、模板等无需服务的项目，用服务为空的方案显式给出 `files_only` 仓库列表。仍由运维走 `ops resolve`、`ops plan` 和 `ops apply`。固定副本在 `worktrees/integration/proof/web/`，不启动服务，不支持 `watch`，不可与服务列表混用。下面以 `web` 为仓库 ID。核对后可为 `proof` 申请验收。结束浏览按实例 ID 停止占用，保留文件和历史依据。
+
+```json
+{"targets":[{"instance_id":"proof","profile":"local","files_only":["web"],"source":{"kind":"worktrees","items":[{"task":"1001"}],"content":"working"}}]}
+```
+
 ## 冲突与排队
 
 运行前读脚本全文和调用链，检查实际连接、自动迁移、缓存、队列投递及消费、定时器、共享目录、回调、账号、内存与外部副作用。在 `operations/runbooks/` 记录启动、探测与回退方法。用 `memory put` 维护已验证的环境组合、用户约束、证据和失效条件。脚本、配置、网络或服务身份变化时重新核实。禁止在这些位置记录秘密。
@@ -76,9 +117,13 @@ CLI 在已绑定运维时会拒绝其他会话调用 `ops resolve`、`ops plan`�
 
 ## 兼容旧项目
 
-升级不会迁移仓库、启动服务或改写项目设置。保留 `source: preview`、`operations/preview.yaml`、`worktrees/preview/`、个人分支、`state/operations/endpoints.yaml` 和旧脚本。旧方案先核对现有监听、部署日志、活动批次和数据，再决定保留或迁移。旧服务运行中不能混入新实例。按原授权停止旧服务后，运维适配并复核新脚本和资源声明，重新 `ops inspect`、`ops trust`，首次启动逐项核验。
+v0.8.0 统一按实例按需预览。`preview select`、`preview refresh` 已移除。旧开关即使为真也不会创建个人主干、登记新任务或更新旧清单。`watch_user_saves` 仅控制明确订阅的实例。保留旧 `auto_refresh:false` 的禁用意图。`task snapshot` 仍可检查单个任务。
 
-旧项目按原配置启用汇集时，主会话可用 `preview select` 设置完整清单。开发会话可用 `task snapshot` 核对单个任务，运维用 `preview refresh` 生成候选或切换个人集成分支。`fallback` 和 `conflict` 需核对实际成员。旧版 `ops plan` 仅传 `profile`，另可用 `restart` 服务列表或 `stop:true`。这些字段不能与 `targets` 混用。只在明确继续旧流程时使用。新项目默认 `auto_include_new_tasks:false`。
+1. 升级前核对各会话版本、旧监听 ID、作业、人工占用、活动验收和部署回执。已经启动的旧二进制不会因安装新版自行退出。按原授权通过 `preview stop` 传 `{"id":"已核实的监听ID"}` 并确认实际退出。保留原分支、`worktrees/preview/`、`operations/preview.yaml`、脚本、数据、旧回执及受保护的版本引用。
+2. 已启动的旧服务先核对原配置、归属、修订和工作树。旧全局 `source: preview` 仅支持按登记方案核验后停止，示例 `ops plan` 输入 `{"profile":"local","stop":true}`。旧独立实例按 `action: stop` 和 `instance_id` 处理。核实共享目标并取得授权后才执行 `ops apply`。旧批次先完成或按要求中断。状态不一致时由运维核对，不能强行覆盖。
+3. 主会话或运维执行 `ops migrate` 传 `{}`，查看 `changes`、`profiles`、`preserved` 和 `blocked`。活动实例、验收、旧监听、未完成切换或部署先交接。配置清理可选，只有确认后再传 `{"plan":"本次预检返回的 plan","confirm":true}`。程序先按原内容校验备份 `local/migrations/workspace-<摘要>.yaml`，随后原子更新 `workspace.yaml`，清理旧汇聚开关、旧默认个人主干模板并调整验收环境。自定义个人主干模板仅用于历史分支保护。重复检查应为 `current`。不会修改仓库、脚本、实例、验收记录、数据库或卷。
+4. 对每个待使用的方案按[识别与选择](#识别与选择服务运行方式)处理。旧入口改为 `source: workspace` 前要适配实例参数、路径、上游路由和运行方式探测，禁止只改字段名。复核真实服务和脚本后重新信任，再由运维按用户要求启动。原运行方式不变时也要补齐旧方案的声明或持久化选择。
+5. 旧排队申请保留。无实例标识的请求在 `acceptance next` 中等待。核实真实组合后由运维在 `acceptance start` 同时明确 `instance_id` 及 `requests` 中的原请求 ID。禁止自动转派。已保存的历史版本只通过明确的 `saved` 来源复现。
 
 清理旧版本先用 `preview prune` 读候选。把仍需复现的版本放入 `keep`。程序保护运行、回退、计划、验收、问题及成果所引用的版本。用户确认后传相同 `keep`、`plan` 和 `confirm`，仅释放核实的插件 Git 引用，保留数据、历史记录、现有工作树和成果。
 
@@ -109,7 +154,7 @@ structure_files:
 
 ## 运行方案
 
-以下文件均位于 `.dev-mgmt/`。示例脚本名是需要项目提供的入口。根据现有启动方式核实服务、命令、权限、影响和工作目录，再编写适配脚本。支持本地、专用开发、共享开发和测试环境。生产环境不开放。一个方案可组合多个目标。项目没有服务时，验收可直接检查实际预览工作树。
+以下文件均位于 `.dev-mgmt/`。示例脚本名是需要项目提供的入口。根据现有启动方式核实服务、命令、权限、影响和工作目录，再编写适配脚本。支持本地、专用开发、共享开发和测试环境。生产环境不开放。一个方案可组合多个目标。项目无需服务时见[仅生成文件预览](#仅生成文件预览)。
 
 `services.yaml` 的构建输入由仓库 ID、可选目录列表、影响产物的依赖版本和参数组成。构建依赖变更会传递给使用该产物的下游服务。运行依赖规定启动顺序和需要核对的上游入口。只复用的已有服务声明 reuse，禁止由本插件停止或重建。
 
@@ -158,16 +203,19 @@ environments:
 name: 本地自建库
 aliases: [自建数据库版, 本地库]
 mode: development
+database: local-pg
 services:
   db:
     host: local
     source: existing
+    runtime: existing
     connection: database
     resources:
       - {kind: database, key: "local/cluster/app", mode: shared}
   web:
     host: local
     source: workspace
+    runtime: native
     port: 5173
     port_end: 5199
     resources:
@@ -189,15 +237,16 @@ services:
 
 动作值是参数数组。首项必须是 `operations/scripts/` 内的相对文件名。支持原生可执行文件、sh 执行的 .sh 和 pwsh 执行的 .ps1。其余项为静态非敏感参数。默认工作目录为项目根，环境变量 `DEV_MGMT_ROOT` 指向该根。标准输入为单个 UTF-8 JSON 对象。默认超时 120 秒，服务的 timeout 最长 7200 秒。长期服务须由项目自身的进程管理机制托管，操作脚本在就绪后退出。脚本要保证失败重试可核查、无并发覆盖、无秘密回显。
 
+- 适配器按 `runtime` 选择具体执行方式，同时读取可选的 `mode`、`database` 标识。Docker 或 Compose 不可用时报告失败，不得改为原生执行。复用已有部署前查明实例标识、服务、项目、镜像及实际数据归属。
 - 输入包括 action、profile、host、address、service、resource、port、connection、revision、previous、preview、heads、lease。revision 为目标服务输入版本，previous 为变更前实测版本，heads 是仓库 ID 到候选提交的映射。动作调用时按需读取。用户已指定凭据引用的服务收到 credential，构建后收到 output。禁止写入日志或命令行。
 - 实例协议增加 `instance_id`、`directories`（仓库 ID 到工作区相对目录）、`ports`（实际分配的受管端口）、本服务的 `resources` 及 `dependencies`。上游表按运行依赖 ID 列出 `host`、`address`、`port`，可含 `instance_id`、`connection`。配置 Web 时必须指向这一套 API。`DEV_MGMT_INSTANCE_ID` 标记实例。构建期间尚未切换工作树，`build` 不传 `directories`。实时目录会有未提交修改，不能只用 `heads` 代表当前文件。
-- `probe` 只读，标准输出只允许脱敏 JSON。状态可为 absent、healthy、unhealthy。就绪必须包含真实版本和稳定资源 ID，不能用期望值冒充实测值。按实际情况返回 owner、updated、occupied 和无凭据的 url。复用实例时以探测到的真实资源为准。实例探测必须按实际解析结果返回 `port`、同序 `resources` 和 `dependencies`。启动前即使状态为 `absent` 也要验证解析结果。已存在的受管服务 `owner` 必须是实际实例 ID。`resource` 用跨配置唯一的脱敏物理服务标识。核对实际路由、数据库版本和用户角色，禁止原样回显期望值冒充核实。
+- `probe` 只读，标准输出只允许脱敏 JSON。状态可为 absent、healthy、unhealthy。就绪必须包含真实版本和稳定资源 ID，不能用期望值冒充实测值。按实际情况返回 owner、updated、occupied 和无凭据的 url。复用实例时以探测到的真实资源为准。实例探测必须按实际解析结果返回 `port`、同序 `resources` 和 `dependencies`。启动前即使状态为 `absent` 也要验证解析结果。已声明运行方式的受管服务在非 `absent` 状态必须报告实测的 `runtime`，仅接受与生效方式一致的结果。核实进程可执行文件或 Docker 容器标识与 Compose 标签，不能用输入冒充探测。已存在的受管服务 `owner` 必须是实际实例 ID。`resource` 用跨配置唯一的脱敏物理服务标识。核对实际路由、数据库版本和用户角色，禁止原样回显期望值冒充核实。
 - `build_and_restart` 先执行 build，用候选 heads 对应的内容构建。可用 `git archive` 在独立构建目录展开已核实版本，不能直接读取开发树、旧运行树或强制推送。脚本仅输出 `{"path":"artifacts/builds/版本/包名","sha256":"完整的十六进制校验值"}`，程序校验后复用。更新方式还可选 restart、hot_reload。不要让构建脚本暗中部署。
 - `start` 用于缺失实例，`deploy` 更新已有实例，`reload` 刷新热更新实例，`stop` 只停止登记归属的资源，`rollback` 恢复 previous 指定的版本。退出码 0 只表示脚本执行成功，随后由 probe 核实。脚本须保留可用回退材料，不重置数据库或删除数据卷。
 - 共享入口的 acquire/release 按 lease 标识取得及释放更新权。pin/unpin 持有及释放跨机器验收占用。脚本应核实所有者、拒绝其他更新者、允许当前所有者幂等重试，返回 `{"ok":true}`。实际部署脚本也要检查同一占用，拒绝过期租约。没有这样的共用入口时只盘点，向用户说明限制。
 
 ```json
-{"state":"healthy","revision":"服务实测版本","resource":"local/selection/web","owner":"selection","port":5173,"occupied":false,"url":"http://127.0.0.1:5173",
+{"state":"healthy","runtime":"native","revision":"服务实测版本","resource":"local/selection/web","owner":"selection","port":5173,"occupied":false,"url":"http://127.0.0.1:5173",
  "resources":[{"kind":"path","key":"cache/selection","mode":"exclusive"},{"kind":"sso","key":"test/portal/callback","mode":"exclusive","stage":"acceptance"}],
  "dependencies":{"db":{"host":"local","address":"","port":0,"connection":"database"}}}
 ```

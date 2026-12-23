@@ -42,6 +42,13 @@ func mockInstance(in hookInput, enc *json.Encoder) error {
 		if string(scenario) == "occupied" {
 			p.Occupied = true
 		}
+		p.Runtime = in.Runtime
+		if string(scenario) == "missing runtime" {
+			p.Runtime = ""
+		}
+		if string(scenario) == "wrong runtime" {
+			p.Runtime = "docker"
+		}
 		return enc.Encode(struct {
 			probe
 			Resources    []resourceUse              `json:"resources"`
@@ -49,6 +56,11 @@ func mockInstance(in hookInput, enc *json.Encoder) error {
 			Dependencies map[string]serviceEndpoint `json:"dependencies"`
 		}{p, in.Uses, in.Port, in.Dependencies})
 	case "start", "reload", "deploy":
+		if string(scenario) == "record runtime" {
+			if err := os.WriteFile("runtime-"+id+"-"+in.Service, []byte(strings.Join([]string{in.Runtime, in.Mode, in.Database, in.Host}, "/")), 0600); err != nil {
+				return err
+			}
+		}
 		for repo, dir := range in.Directories {
 			b, e := os.ReadFile(filepath.Join(dir, "main.txt"))
 			if e != nil {
@@ -101,7 +113,7 @@ func configureInstance(t *testing.T, w *workspace, names []string, resources []r
 	cat.Services["web"] = v
 	must(t, w.save("services.yaml", cat))
 	must(t, w.save("environments.yaml", Object{"environments": Object{"server": environment{Kind: "local"}}}))
-	b := placement{Host: "server", Source: "workspace", Port: port, Resources: resources}
+	b := placement{Host: "server", Source: "workspace", Runtime: "native", Port: port, Resources: resources}
 	if port != 0 {
 		b.PortEnd = port + 10
 	}
@@ -138,7 +150,7 @@ func TestInstanceParallelAndStop(t *testing.T) {
 	opts := s.ok("ops", "ops resolve", nil)
 	assertField(t, opts, "state", "needs_choice")
 	assertField(t, s.ok("ops", "ops resolve", Object{"targets": []runTarget{a, b}}), "state", "ready")
-	if x, _ := w.selected(); x.Tasks[0].Enabled {
+	if exists(s.file(meta + "/operations/preview.yaml")) {
 		t.Fatal("enrolled")
 	}
 	s.fail("lead", "ops plan", Object{"targets": []runTarget{a, b}})

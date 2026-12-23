@@ -178,16 +178,16 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 			return result, errors.New("PLAN_CHANGED 准备期间内容、资源或运行约束变化，请重新计划")
 		}
 	}
-	prior, e := w.priorPreview(sc.Run, previous)
-	if e != nil {
-		return result, e
+	if sc.Run != nil && previous.Version != "" {
+		if e = w.verifyInstance(previous.Run); e != nil {
+			return result, e
+		}
 	}
-	switched := !sc.Args.Stop && (prior.Current == nil || prior.Current.ID != v.ID)
+	switched := sc.Run != nil && !sc.Args.Stop && previous.Version != v.ID
 	d.State = "switching"
 	if e = d.save(w); e != nil {
 		return result, e
 	}
-	previousVersion := prior.Current
 	result = runtimeStatus{Run: sc.Run, Previous: previous.Version, Profile: spec.Profile, Version: v.ID, Config: spec.Hash, Plan: d.ID, Services: map[string]serviceStatus{}}
 	if previous.Version == v.ID && !sc.Args.Stop {
 		result.Previous = previous.Previous
@@ -195,22 +195,9 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	var touched []string
 	rollback := func(cause error) error {
 		errs := []error{cause}
-		if switched && sc.Run != nil {
+		if switched {
 			if e := w.undoInstance(sc.Run, previous.Run); e != nil {
 				errs = append(errs, e)
-			}
-		} else if switched && previousVersion == nil {
-			errs = append(errs, errors.New("首次部署缺少旧预览，已保留新工作树待核对"))
-		} else if switched {
-			if e := w.publish(&prior, previousVersion); e != nil {
-				errs = append(errs, e)
-			} else {
-				prior.Status = "rolled_back"
-				prior.Candidate = v
-				prior.Pending = &v.Input
-				if e = w.save(previewFile, prior); e != nil {
-					errs = append(errs, e)
-				}
 			}
 		}
 		for i := len(touched) - 1; i >= 0; i-- {
@@ -262,21 +249,9 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		}
 		return errors.Join(errs...)
 	}
-	if switched && sc.Run != nil {
+	if switched {
 		if e = w.installInstance(sc.Run, previous.Run); e != nil {
 			return result, rollback(e)
-		}
-	} else if switched {
-		if prior.Candidate == nil || fingerprint(prior.Candidate) != fingerprint(v) {
-			return result, errors.New("候选已变化")
-		}
-		if e = w.publish(&prior, v); e != nil {
-			// The final transition receipt can fail after the preview switch
-			// committed. In that case the previous preview must be restored.
-			if prior.Current != nil && prior.Current.ID == v.ID {
-				return result, rollback(e)
-			}
-			return result, e
 		}
 	}
 	for _, id := range sc.Order {
@@ -310,7 +285,7 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		if spec.Services[id].Update == "reuse" {
 			managed = false
 		}
-		result.Services[id] = serviceStatus{Resource: after.Resource, Managed: managed, State: after.State, Revision: after.Revision, Target: j.Host, URL: after.URL, At: now()}
+		result.Services[id] = serviceStatus{Runtime: j.Runtime, Resource: after.Resource, Managed: managed, State: after.State, Revision: after.Revision, Target: j.Host, URL: after.URL, At: now()}
 		d.Results[id] = j.Action
 	}
 	if sc.Args.Stop {
@@ -335,38 +310,5 @@ func sameResource(a, b probe) bool {
 	if a.State == "absent" && b.State == "absent" {
 		return true
 	}
-	return a.State == b.State && a.Resource == b.Resource && a.Revision == b.Revision && a.Owner == b.Owner && a.URL == b.URL
-}
-func (w *workspace) autoUpdate() error {
-	var live runtimeStatus
-	if e := optional(w.read(endpointsFile, &live)); e != nil {
-		return e
-	}
-	if len(live.Services) == 0 {
-		return nil
-	}
-	spec, a, e := w.trusted(live.Profile)
-	if e != nil {
-		return e
-	}
-	if !a.Automatic {
-		return nil
-	}
-	sc, _, e := w.planScope(opsPlanArgs{Profile: live.Profile}, spec, a)
-	if e != nil {
-		return e
-	}
-	if len(sc.Blocked) > 0 || len(sc.Prompts) > 0 {
-		return nil
-	}
-	changed := sc.Current != sc.Version
-	for _, j := range sc.Jobs {
-		changed = changed || j.Action != "reuse"
-	}
-	if !changed {
-		return nil
-	}
-	d := w.newDeployment(sc)
-	_, e = w.executeDeployment(&d)
-	return e
+	return a.Runtime == b.Runtime && a.State == b.State && a.Resource == b.Resource && a.Revision == b.Revision && a.Owner == b.Owner && a.URL == b.URL
 }

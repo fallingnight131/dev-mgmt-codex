@@ -102,8 +102,10 @@ func TestInstanceUnavailableInputs(t *testing.T) {
 		_, err := w.planInstances(opsPlanArgs{Targets: []runTarget{a}})
 		wantError(t, err, substr)
 	}
+	write(t, filepath.Join(s.tree("1", "web"), "changed.txt"), "new")
 	check(t, rejectRecord(t, w, "state/previews/", 1), b, errInterrupted.Error())
-	wantError(t, rejectGit(t, w, 1, "update-ref").retainPreview(x.Scope.Run.Code), errInterrupted.Error())
+	must(t, os.Remove(filepath.Join(s.tree("1", "web"), "changed.txt")))
+	wantError(t, w.retainPreview(x.Scope.Run.Code), "已有预览引用")
 	t.Run("broken change list", func(t *testing.T) { corruptRecord(t, w, "tasks/1/changes.yaml"); check(t, w, a, "") })
 	t.Run("broken conflict", func(t *testing.T) { corruptRecord(t, w, "state/conflicts/case-missing.yaml"); check(t, w, a, "") })
 	applyTargets(s, "start", b)
@@ -111,13 +113,12 @@ func TestInstanceUnavailableInputs(t *testing.T) {
 	must(t, e)
 	bat := batch{Instance: b.ID, Version: r[b.ID].Run.Code}
 	ts := s.task("1")
-	xx, _ := bat.Version.Input.find("1")
-	if !w.latestInputs(bat, ts, xx) {
+	if !w.latestInputs(bat) {
 		t.Fatal("current combo treated as stale")
 	}
 	ts.State = "paused"
 	must(t, ts.save(w))
-	if w.latestInputs(bat, ts, xx) {
+	if w.latestInputs(bat) {
 		t.Fatal("unavailable task treated as current")
 	}
 	_, e = w.checkBatchRuntime(&batch{Instance: "b", Version: bat.Version, Profile: "other"})
@@ -125,12 +126,12 @@ func TestInstanceUnavailableInputs(t *testing.T) {
 	last := bat.Version.Input.Tasks
 	bat.Version.Input.Tasks = nil
 	bat.Version.Input.Bases["missing"] = target{}
-	if w.latestInputs(bat, ts, xx) {
+	if w.latestInputs(bat) {
 		t.Fatal("unknown planned repo")
 	}
 	delete(bat.Version.Input.Bases, "missing")
 	bat.Version.Input.Bases["web"] = target{Base: "main", SHA: "stale"}
-	if w.latestInputs(bat, ts, xx) {
+	if w.latestInputs(bat) {
 		t.Fatal("stale baseline")
 	}
 	bat.Version.Input.Tasks = last

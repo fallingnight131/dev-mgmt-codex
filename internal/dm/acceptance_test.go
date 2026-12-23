@@ -57,28 +57,24 @@ func TestAssets(t *testing.T) {
 func TestAcceptance(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
-	useLegacySelection(s)
 	for _, id := range []string{"1", "2"} {
 		s.create(id, "web")
 		write(t, filepath.Join(s.tree(id, "web"), id+".txt"), "old")
-		s.ok("dev-"+id, "acceptance request", Object{"task": id, "criteria": "正确输出", "cases": []string{"导出"}, "requires_output": id == "1"})
+		s.ok("dev-"+id, "acceptance request", Object{"instance_id": "release", "task": id, "criteria": "正确输出", "cases": []string{"导出"}, "requires_output": id == "1"})
 	}
-	s.ok("ops", "preview watch", Object{"once": true})
-	b := s.ok("ops", "acceptance start", nil)["active"].(Object)
+	s.files("web", "1", "2")
+	b := s.ok("ops", "acceptance start", Object{"instance_id": "release"})["active"].(Object)
 	batch := b["id"].(string)
-	old := b["preview"].(Object)["id"]
 	if len(b["tasks"].(Object)) != 2 {
 		t.Fatal(b)
 	}
-	s.fail("ops", "acceptance start", nil)
+	s.fail("ops", "acceptance start", Object{"instance_id": "release"})
 	write(t, filepath.Join(s.tree("1", "web"), "1.txt"), "v2")
-	if s.refresh()["status"] != "frozen" {
-		t.Fatal("missing freeze")
-	}
-	s.ok("dev-1", "acceptance request", Object{"task": "1", "criteria": "复验", "cases": []string{"复验"}})
+	s.fail("ops", "ops plan", Object{"action": "update", "targets": []runTarget{{ID: "release"}}})
+	s.ok("dev-1", "acceptance request", Object{"instance_id": "release", "task": "1", "criteria": "复验", "cases": []string{"复验"}})
 	write(t, filepath.Join(s.tree("1", "web"), "1.txt"), "latest")
-	if v := s.refresh(); v["status"] != "frozen" || content(t, s.preview("web", "1.txt")) != "old" {
-		t.Fatal(v)
+	if content(t, s.preview("web", "1.txt")) != "old" {
+		t.Fatal("frozen preview changed")
 	}
 	result := Object{"batch": batch, "task": "1", "outcome": "passed", "evidence": "导出结果正确"}
 	s.fail("dev-1", "acceptance result", result)
@@ -90,16 +86,13 @@ func TestAcceptance(t *testing.T) {
 	s.fail("ops", "acceptance finish", finish)
 	s.ok("dev-2", "acceptance result", Object{"batch": batch, "task": "2", "outcome": "failed", "evidence": "标题异常"})
 	state := s.ok("ops", "acceptance finish", finish)
-	if state["queued"] != float64(1) || content(t, s.preview("web", "1.txt")) != "latest" {
+	if state["queued"] != float64(1) || content(t, s.preview("web", "1.txt")) != "old" {
 		t.Fatal(state)
 	}
-	s.ok("ops", "preview refresh", Object{"version": old, "confirm": true})
-	if content(t, s.preview("web", "1.txt")) != "old" {
-		t.Fatal("pinned version not restored")
-	}
-	if s.ok("ops", "acceptance start", nil)["active"] != nil {
+
+	if s.ok("ops", "acceptance start", Object{"instance_id": "release"})["active"] != nil {
 		t.Fatal("stale version should not start")
 	}
-	s.refresh()
-	s.ok("ops", "acceptance start", nil)
+	applyTargets(s, "update", runTarget{ID: "release"})
+	s.ok("ops", "acceptance start", Object{"instance_id": "release"})
 }

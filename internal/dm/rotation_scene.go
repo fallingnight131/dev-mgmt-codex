@@ -202,7 +202,7 @@ func (w *workspace) rotationScene(x session) (rotationScene, error) {
 			return scene, e
 		}
 		evidence["tasks"] = tasks
-		for _, file := range []string{selectionFile, previewFile, acceptanceFile, endpointsFile, instancesFile, "state/operations/resources.yaml", "state/operations/active-profile.yaml"} {
+		for _, file := range []string{acceptanceFile, endpointsFile, instancesFile, "state/operations/resources.yaml", "state/operations/active-profile.yaml"} {
 			var v Object
 			if e = optional(w.read(file, &v)); e != nil {
 				return scene, e

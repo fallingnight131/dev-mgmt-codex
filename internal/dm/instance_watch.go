@@ -25,24 +25,6 @@ func (w *workspace) watchSources(live instances) ([]string, error) {
 			}
 		}
 	}
-	if len(live) == 0 {
-		sel, e := w.selected()
-		if e != nil {
-			return nil, e
-		}
-		for _, item := range sel.Tasks {
-			if !item.Enabled {
-				continue
-			}
-			t, e := w.task(item.ID)
-			if e != nil {
-				return nil, e
-			}
-			for _, repo := range keys(t.Repos) {
-				dirs = append(dirs, "worktrees/tasks/"+item.ID+"/"+repo)
-			}
-		}
-	}
 	slices.Sort(dirs)
 	return slices.Compact(dirs), nil
 }

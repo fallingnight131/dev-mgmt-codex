@@ -13,6 +13,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("DM_TEST_TOOLS") == "isolated" && strings.EqualFold(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), "docker") {
+		os.Exit(fixtureDocker(os.Args[1:]))
+	}
 	if os.Getenv("DM_TEST_TOOLS") == "isolated" && len(os.Args) > 1 && os.Args[1] == "api" {
 		os.Exit(fixtureAPI())
 	}
@@ -33,7 +36,7 @@ func mockService() error {
 		return fmt.Errorf("invalid target")
 	}
 	enc := json.NewEncoder(os.Stdout)
-	if in.Instance != "" && in.Service != "" {
+	if in.Instance != "" && in.Instance != "release" && in.Service != "" {
 		return mockInstance(in, enc)
 	}
 	raw, _ := os.ReadFile("scenario")
@@ -58,7 +61,7 @@ func mockService() error {
 		case "invalid url":
 			return enc.Encode(probe{State: "healthy", Resource: "svc", Revision: "1", URL: "https://name:fixture@host.invalid"})
 		case "occupied":
-			return enc.Encode(probe{State: "healthy", Resource: "svc", Revision: "1", Occupied: true})
+			return enc.Encode(probe{State: "healthy", Resource: "svc", Revision: "1", Owner: in.Instance, Runtime: in.Runtime, Occupied: true})
 		case "probe fails":
 			fmt.Fprint(os.Stderr, "private failure details")
 			return fmt.Errorf("probe failed")
@@ -148,7 +151,7 @@ func mockService() error {
 		if e != nil {
 			return e
 		}
-		reply := probe{State: "healthy", Resource: "stable-instance", Revision: string(current), URL: "http://127.0.0.1:8000"}
+		reply := probe{State: "healthy", Resource: "stable-" + in.Service, Owner: in.Instance, Runtime: in.Runtime, Revision: string(current), URL: "http://127.0.0.1:8000"}
 		if exists("replaced") {
 			if scenario == "owner replaced" {
 				reply.Owner = "other"
@@ -257,17 +260,25 @@ func setupOps(s sandbox) {
 	config := s.ok("ops", "ops inspect", nil)
 	s.ok("ops", "ops trust", Object{"hash": config["hash"], "confirm": true, "automatic": true})
 }
+func setupManaged(s sandbox) {
+	s.t.Helper()
+	setupOps(s)
+	w := s.workspace("ops")
+	spec, e := w.spec("")
+	must(s.t, e)
+	spec.Placements["web"] = placement{Host: "server", Source: "workspace", Runtime: "native"}
+	approveCatalog(s.t, w, spec, true)
+}
 func TestOps(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
-	useLegacySelection(s)
 	s.create("1", "web")
 	src := filepath.Join(s.tree("1", "web"), "main.txt")
 	write(t, src, "v1")
-	s.refresh()
-	setupOps(s)
+	setupManaged(s)
+	input := Object{"targets": []runTarget{instanceTarget("release", "1")}}
 	server := s.file("version-web")
-	p := s.ok("ops", "ops plan", nil)
+	p := s.ok("ops", "ops plan", input)
 	apply := Object{"id": p["id"]}
 	s.fail("ops", "ops apply", apply)
 	apply["confirm"] = true
@@ -277,7 +288,8 @@ func TestOps(t *testing.T) {
 	if content(t, server) != "another-user" {
 		t.Fatal("overwrote shared state")
 	}
-	p = s.ok("ops", "ops plan", nil)
+	must(t, os.Remove(server))
+	p = s.ok("ops", "ops plan", input)
 	apply["id"] = p["id"]
 	res := s.ok("ops", "ops apply", apply)
 	before := content(t, server)
@@ -285,28 +297,26 @@ func TestOps(t *testing.T) {
 		t.Fatal(res)
 	}
 	s.fail("ops", "ops apply", apply)
-	p = s.ok("ops", "ops plan", nil)
+	p = s.ok("ops", "ops plan", input)
 	if len(p["scope"].(Object)["confirm_hosts"].([]any)) != 0 {
 		t.Fatal("unnecessary prompt")
 	}
-	s.ok("dev-1", "acceptance request", Object{"task": "1", "criteria": "可访问", "cases": []string{"入口"}})
-	b := s.ok("ops", "acceptance start", nil)["active"].(Object)
+	s.ok("dev-1", "acceptance request", Object{"instance_id": "release", "task": "1", "criteria": "可访问", "cases": []string{"入口"}})
+	b := s.ok("ops", "acceptance start", Object{"instance_id": "release"})["active"].(Object)
 	if !exists(s.file("lock")) {
 		t.Fatal("no pin")
 	}
-	if s.ok("ops", "ops plan", nil)["state"] != "blocked" {
-		t.Fatal("missed freeze")
-	}
+	s.refused("ops", "ops plan", input, "FROZEN")
 	s.ok("dev-1", "acceptance result", Object{"batch": b["id"], "task": "1", "outcome": "passed", "evidence": "访问通过"})
 	s.ok("ops", "acceptance finish", Object{"batch": b["id"], "jobs_stopped": true})
 	if exists(s.file("lock")) {
 		t.Fatal("pin not released")
 	}
 	write(t, src, "v2")
-	if s.refresh()["status"] != "prepared" || content(t, s.preview("web", "main.txt")) != "v1" {
+	if content(t, s.preview("web", "main.txt")) != "v1" {
 		t.Fatal("premature switch")
 	}
-	p = s.ok("ops", "ops plan", nil)
+	p = s.ok("ops", "ops plan", input)
 	apply["id"] = p["id"]
 	write(t, s.file("fail"), "test")
 	s.fail("ops", "ops apply", apply)
@@ -314,13 +324,13 @@ func TestOps(t *testing.T) {
 		t.Fatal("rollback incomplete")
 	}
 	must(t, os.Remove(s.file("fail")))
-	p = s.ok("ops", "ops plan", nil)
+	p = s.ok("ops", "ops plan", input)
 	apply["id"] = p["id"]
 	s.ok("ops", "ops apply", apply)
 	if content(t, s.preview("web", "main.txt")) != "v2" || content(t, server) == before {
 		t.Fatal("new deployment missing")
 	}
-	stop := s.ok("ops", "ops plan", Object{"stop": true})
+	stop := s.ok("ops", "ops plan", Object{"action": "stop", "targets": []runTarget{{ID: "release"}}})
 	apply["id"] = stop["id"]
 	s.ok("ops", "ops apply", apply)
 	if exists(server) {

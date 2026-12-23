@@ -227,7 +227,7 @@ func TestOperationsRoute(t *testing.T) {
 	for k, v := range (Object{"target": "ops", "request": a["request"], "existing": a["existing"], "task": "1001", "requires_send_permission": true, "state": "dispatch", "may_execute": false}) {
 		assertField(t, x, k, v)
 	}
-	for _, cmd := range []string{"ops plan", "ops apply", "preview watch", "preview refresh", "preview stop"} {
+	for _, cmd := range []string{"ops plan", "ops apply", "preview watch", "preview stop"} {
 		s.refused("lead", cmd, nil, "OPERATIONS_REQUIRED")
 	}
 	assertField(t, s.ok("ops", "ops route", a), "state", "execute")

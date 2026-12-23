@@ -36,7 +36,7 @@ var risks = []group{
 	{"工作树和分支回收", "close finish finish_* parking.parkTree,resumeTree handover.experimentClose"},
 	{"凭据读写与访问权限", "secrets privacy_*"},
 	{"项目命令执行、中断与日志保护", "run run_*"},
-	{"部署与回退", "ops_apply ops_config ops_plan ops_runner ops_reuse runtime workspace_env"},
+	{"部署与回退", "ops_apply ops_config ops_plan ops_runner ops_reuse ops_runtime ops_discover ops_docker ops_migrate runtime workspace_env"},
 	{"按需预览、并行实例、资源占用与恢复", "instance_* watch"},
 	{"预览组合、切换与快照", "snapshot preview"},
 	{"验收占用、结果登记和释放", "acceptance"},

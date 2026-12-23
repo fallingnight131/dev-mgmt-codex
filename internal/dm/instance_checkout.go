@@ -36,19 +36,6 @@ func (w *workspace) verifyInstance(run *instanceRun) error {
 	return nil
 }
 
-func (w *workspace) priorPreview(run *instanceRun, old runtimeStatus) (previewState, error) {
-	if run == nil {
-		return w.preview()
-	}
-	if old.Version == "" {
-		return previewState{}, nil
-	}
-	if e := w.verifyInstance(old.Run); e != nil {
-		return previewState{}, e
-	}
-	return previewState{Current: &old.Run.Code}, nil
-}
-
 type checkoutReceipt struct {
 	Commit string `json:"commit"`
 	Next   string `json:"next,omitempty"`

@@ -121,7 +121,7 @@ func TestParkGuards(t *testing.T) {
 	invalid.Repo = "missing"
 	_, e = parkTree(w, invalid)
 	wantError(t, e, "仓库")
-	for _, name := range []string{recoveryName("1", "web"), previewFile, acceptanceFile, "repositories.yaml"} {
+	for _, name := range []string{recoveryName("1", "web"), endpointsFile, acceptanceFile, "repositories.yaml"} {
 		brokenRecord(t, w, name, func() error { _, e := parkTree(w, in); return e })
 	}
 	for _, prefix := range [][]string{{"rev-parse", "--quiet"}, {"rev-parse", "--absolute-git-dir"}} {
@@ -144,7 +144,7 @@ func TestParkGuards(t *testing.T) {
 	for _, snapshot := range []previewState{{Candidate: &v}, {Pending: &v.Input}} {
 		must(t, w.save(previewFile, snapshot))
 		_, e = parkTree(w, in)
-		wantError(t, e, "预览")
+		wantError(t, e, "挂接") // only the live binding remains, the retired list has no effect
 	}
 	must(t, w.save(previewFile, previewState{}))
 	for _, state := range []acceptance{{Active: &batch{Version: v}}, {Queue: []queued{{Request: request{Task: "1"}}}}} {

@@ -49,9 +49,7 @@ func TestTaskCreationProcessExit(t *testing.T) {
 	s.ok("lead", "task repair", args)
 	s.refused("lead", "task repair", args, "创建中断")
 	s.refused("lead", "task create", input, "已存在")
-	sel, e := s.workspace("lead").selected()
-	must(t, e)
-	if len(sel.Tasks) != 1 || s.task("31").State != "developing" {
+	if exists(s.file(meta+"/operations/preview.yaml")) || s.task("31").State != "developing" {
 		t.Fatal("duplicate registration")
 	}
 	for _, name := range []string{"web", "api"} {
@@ -89,10 +87,10 @@ func TestTaskPartialWorktreeRepair(t *testing.T) {
 	subset := item
 	subset.Repos = map[string]*taskRepo{first: item.Repos[first]}
 	brokenRecord(t, w, "repositories.yaml", func() error { _, e := w.createTrees(subset); return e })
-	_, e = rejectRecord(t, w, selectionFile, 1).createTrees(item)
+	_, e = rejectRecord(t, w, "tasks/1/task.yaml", 1).createTrees(item)
 	wantError(t, e, errInterrupted.Error())
 	if s.task("1").State != "creating" || content(t, filepath.Join(tree, "notes.md")) != "local notes" {
-		t.Fatal("repair ignored selection failure")
+		t.Fatal("repair ignored state failure")
 	}
 	s.ok("lead", "task repair", Object{"id": "1", "confirm": true})
 	if content(t, filepath.Join(tree, "notes.md")) != "local notes" || !exists(s.tree("1", second)) {

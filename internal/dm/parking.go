@@ -147,22 +147,6 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 	if rec.Phase != "" && rec.Phase != "verified" {
 		return plan, errors.New("存在未恢复记录")
 	}
-	p, e := w.preview()
-	if e != nil {
-		return nil, e
-	}
-	for _, v := range []*version{p.Current, p.Candidate} {
-		if v != nil {
-			if _, ok := v.Input.find(t.ID); ok {
-				return plan, errors.New("仍有预览依赖，请先核对并移出本次组合")
-			}
-		}
-	}
-	if p.Pending != nil {
-		if _, ok := p.Pending.find(t.ID); ok {
-			return plan, errors.New("仍有待更新的预览依赖")
-		}
-	}
 	a, e := w.acceptance()
 	if e != nil {
 		return nil, e

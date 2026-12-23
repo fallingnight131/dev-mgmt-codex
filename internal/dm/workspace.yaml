@@ -2,7 +2,6 @@ version: 1
 git:
   sync_strategy: rebase
   sync_trigger: user
-  personal_branch: "local/{alias}"
 commit:
   language: user
   format: conventional
@@ -31,8 +30,7 @@ session_rotation:
   review: {mode: manual}
   troubleshooting: {mode: manual}
 preview:
-  auto_include_new_tasks: false
-  auto_refresh: true
+  # Only explicitly watched live instances. No workspace-wide selection.
   watch_user_saves: true
   include_uncommitted: true
 conflict:

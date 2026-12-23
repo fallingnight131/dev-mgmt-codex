@@ -27,6 +27,7 @@ type environment struct {
 	Lease   commands `json:"lease"`
 }
 type placement struct {
+	Runtime    string        `json:"runtime,omitempty" yaml:"runtime,omitempty"`
 	Host       string        `json:"host"`
 	Source     string        `json:"source"`
 	Port       int           `json:"port"`
@@ -35,7 +36,16 @@ type placement struct {
 	PortEnd    int           `json:"port_end,omitempty" yaml:"port_end,omitempty"`
 	Resources  []resourceUse `json:"resources,omitempty" yaml:"resources"`
 }
+type profileSettings struct {
+	Mode     string               `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Database string               `json:"database,omitempty" yaml:"database,omitempty"`
+	Services map[string]placement `json:"services"`
+}
+
 type opsSpec struct {
+	Mode     string `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Database string `json:"database,omitempty" yaml:"database,omitempty"`
+
 	Run         *instanceRun           `json:"-"`
 	Profile     string                 `json:"profile"`
 	Hash        string                 `json:"hash"`
@@ -68,7 +78,7 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 	if e := valid(name); e != nil {
 		return x, e
 	}
-	var mode struct{ Services map[string]placement }
+	var mode profileSettings
 	var catalog struct{ Services map[string]service }
 	var hosts struct{ Environments map[string]environment }
 	if e := w.read("operations/profiles/"+name+".yaml", &mode); e != nil {
@@ -81,6 +91,21 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 		return x, e
 	}
 	x.Placements = mode.Services
+	if _, e := w.bindRuntimes(name, x.Placements); e != nil {
+		return x, e
+	}
+	// Keep old trust receipts usable for stop/reconciliation until a
+	// managed service has a declared runtime. New adapters receive both
+	// profile labels separately from their host and connection reference.
+	for _, b := range x.Placements {
+		if b.Runtime != "" {
+			if mode.Database != "" && valid(mode.Database) != nil || mode.Mode != "" && valid(mode.Mode) != nil {
+				return x, errors.New("数据库和运行模式仅填写脱敏标识")
+			}
+			x.Mode, x.Database = mode.Mode, mode.Database
+			break
+		}
+	}
 	p, e := w.db("local", "connections.yaml")
 	if e != nil {
 		return x, e

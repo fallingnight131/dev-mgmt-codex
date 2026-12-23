@@ -117,6 +117,7 @@ type journal struct {
 	Updated    string            `json:"updated"`
 }
 type initArgs struct {
+	Containers  bool              `json:"containers,omitempty"`
 	Retain      map[string]string `json:"retain,omitempty"`
 	RemoveEmpty []string          `json:"remove_empty,omitempty"`
 	Mode        string            `json:"mode"`
@@ -220,9 +221,9 @@ const instructions = `
 <!-- dev-mgmt:workspace -->
 ## 开发管理
 
-本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml、.dev-mgmt/repositories.yaml 和 .dev-mgmt/conventions.yaml。核对工作区、仓库与模块规范原文及已确认的冲突选择，规范变化时重新核对，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，个人主干只用于预览。
+本项目使用 dev-mgmt 插件。先读 .dev-mgmt/workspace.yaml、.dev-mgmt/repositories.yaml 和 .dev-mgmt/conventions.yaml。核对工作区、仓库与模块规范原文及已确认的冲突选择，规范变化时重新核对，按当前任务查阅 .dev-mgmt/ 下的 memory、tasks 和 artifacts 索引。项目文档导航见 docs/README.md，首次写入或迁入文档时才创建相应分类。仓库已有的正式文档保留原位，只在导航中引用。业务代码只在已登记的任务工作树中修改，原仓库保持主分支，预览仅使用用户选定的工作树或固定实例，不自动汇集任务。
 
-需要核对当前任务时用 dev-mgmt status brief。启动服务直接用 ops route 分派运维，安装依赖、局部构建和测试用 dev-mgmt run --service 服务名 -- 程序 参数，特殊工具可用 workspace env。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储，用户明确指定外部输出时遵从该路径。不要把项目文件散落在盘符根目录或用户目录。
+需要核对当前任务时用 dev-mgmt status brief。启动服务直接用 ops route 分派运维，按服务核对 Docker、Compose 或本机运行方式。方案缺失、存在冲突或未确认时禁止自行运行旧脚本。安装依赖、局部构建和测试用 dev-mgmt run --service 服务名 -- 程序 参数，特殊工具可用 workspace env。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储，用户明确指定外部输出时遵从该路径。不要把项目文件散落在盘符根目录或用户目录。
 
 新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时核对归属并弹框确认。已明确基于原任务另建时，用 task sources 定位，task plan 带 from_task，直接确认来源版本。子任务可独立推送，合入前复核依赖。结束任务先用 task close 列范围，弹框选全部、仅本任务或归档保留分支。先提取并回读记忆，核实实际归档后用 task archived 回收。沿用项目已确认的提交规范。缺省用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。
 <!-- /dev-mgmt:workspace -->
@@ -282,9 +283,9 @@ func (w *workspace) setup(mode string) error {
 	hadResearch := exists(filepath.Join(w.Root, "docs", "research"))
 	hadWorktrees := exists(filepath.Join(w.Root, "worktrees"))
 	hadArtifacts := exists(filepath.Join(w.Root, "artifacts"))
-	dirs := []string{"repos", "references/repos", "references/docs", "worktrees/tasks", "worktrees/preview", "worktrees/experiments", "artifacts/acceptance", "artifacts/builds", "artifacts/deliverables", "artifacts/reports", "artifacts/screenshots"}
+	dirs := []string{"repos", "references/repos", "references/docs", "worktrees/tasks", "worktrees/experiments", "artifacts/acceptance", "artifacts/builds", "artifacts/deliverables", "artifacts/reports", "artifacts/screenshots"}
 	if mode == inPlaceMode {
-		dirs = []string{"worktrees/tasks", "worktrees/preview", "worktrees/experiments"}
+		dirs = []string{"worktrees/tasks", "worktrees/experiments"}
 	}
 	for _, d := range []string{"memory/current", "memory/pending", "memory/history", "tasks", "local", "operations/scripts", "operations/profiles", "operations/runbooks", "state/operations", "state/conflicts", "cache", "acceptance", "issues", "artifacts"} {
 		dirs = append(dirs, meta+"/"+d)
@@ -301,8 +302,8 @@ func (w *workspace) setup(mode string) error {
 	seeds := map[string]string{
 		"workspace.yaml": string(defaults), "repositories.yaml": "repositories: {}\nreferences: {}\n",
 		"services.yaml": "services: {}\n", "environments.yaml": "environments:\n  local:\n    kind: local\n",
-		"operations/profiles/local.yaml": "name: 本地\nservices: {}\n", "operations/preview.yaml": "tasks: []\n",
-		"local/connections.yaml": "servers: {}\ndatabases: {}\n", "local/paths.yaml": "{}\n",
+		"operations/profiles/local.yaml": "name: 本地\nservices: {}\n",
+		"local/connections.yaml":         "servers: {}\ndatabases: {}\n", "local/paths.yaml": "{}\n",
 		".gitignore": "local/\nstate/\ncache/\n",
 	}
 	for name, data := range seeds {
@@ -585,7 +586,7 @@ func (w *workspace) applyReviewedInit(a initArgs, review initReview) (any, error
 		Completion string       `json:"completion"`
 		Desktop    any          `json:"desktop"`
 		Next       string       `json:"next"`
-	}{j, layout, completion(j, desktop.(Object), layout), desktop, "目录状态与桌面交接分别核实。按授权同步主工作会话标题，处理运维和旧会话，再用 init sessions 复核，未完成项必须报告。"}, w.save(journalFile, j)
+	}{j, layout, completion(j, desktop.(Object), layout), desktop, "用 ops discover 核对启动方式，遇到差异逐服务弹框，ops choose 保存选择。目录状态与桌面交接分别核实。按授权同步主工作会话标题，处理运维和旧会话，再用 init sessions 复核，未完成项必须报告。"}, w.save(journalFile, j)
 }
 
 // A status report is advisory. Keep a consistent snapshot of the registry,
@@ -647,7 +648,7 @@ func (w *workspace) statusSnapshot() (Object, catalog, error) {
 			result["event_error"] = e.Error()
 		}
 	}
-	for field, file := range map[string]string{"sessions": sessionsFile, "preview": "state/preview.yaml", "acceptance": "state/acceptance.yaml", "initialization": journalFile, "selection": "operations/preview.yaml", "endpoints": endpointsFile, "instances": instancesFile} {
+	for field, file := range map[string]string{"sessions": sessionsFile, "acceptance": "state/acceptance.yaml", "initialization": journalFile, "endpoints": endpointsFile, "instances": instancesFile} {
 		var obj Object
 		if err := optional(w.read(file, &obj)); err != nil {
 			return nil, c, err

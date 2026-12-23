@@ -135,7 +135,13 @@ func recoverInstances(w *workspace, in instanceRecoveryArgs) (any, error) {
 		default:
 			applied = applied && p.State == "healthy" && p.Revision == j.Revision
 		}
-		r.Services[id] = serviceStatus{Resource: p.Resource, Managed: managed, State: p.State, Revision: p.Revision, Target: j.Host, URL: p.URL, At: now()}
+		r.Services[id] = serviceStatus{Runtime: j.Runtime, Resource: p.Resource, Managed: managed, State: p.State, Revision: p.Revision, Target: j.Host, URL: p.URL, At: now()}
+	}
+	// A fixed checkout can change while all service revisions stay
+	// identical (including a preview with no services). Restore a lost
+	// receipt only when the entire new checkout verifies, never on a guess.
+	if same && applied && !sc.Args.Stop && d.State == "switching" && old.Plan != d.ID && old.Version != sc.Version && len(run.Direct) == 0 && w.verifyInstance(run) == nil {
+		same = false
 	}
 	if same && old.Plan != d.ID {
 		if old.Version != "" {
@@ -174,9 +180,9 @@ func recoverInstances(w *workspace, in instanceRecoveryArgs) (any, error) {
 func (w *workspace) boundSpec(run *instanceRun, hash string) (opsSpec, error) {
 	s, _, e := w.trusted(run.Target.Profile)
 	if e != nil || s.Hash != hash {
-		return s, errors.New("请核实原实例脚本和方案")
+		return s, errors.New("请核实原实例脚本和方案配置")
 	}
-	if _, e = limitServices(&s, run.Target.Services); e != nil {
+	if _, e = s.inputsFor(run.Target); e != nil {
 		return s, e
 	}
 	s.Run = &instanceRun{Target: run.Target, Ports: map[string]int{}}

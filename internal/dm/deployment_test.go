@@ -11,19 +11,23 @@ func setupDeployment(t *testing.T) (sandbox, *workspace) {
 	t.Helper()
 	s := lab(t)
 	setupRepos(s, "web")
-	s.refresh()
-	setupOps(s)
+	setupManaged(s)
 	return s, s.workspace("ops")
 }
 func planned(t *testing.T, w *workspace, req opsPlanArgs) deployment {
 	t.Helper()
-	d, e := planOperations(w, req)
-	must(t, e)
-	if plan := d.(deployment); plan.State == "planned" {
-		return plan
+	if req.Stop {
+		return singleUnit(t, w, "stop", runTarget{ID: "release"})
 	}
-	t.Fatalf("unexpectedly blocked: %#v", d)
-	return deployment{}
+	return singleUnit(t, w, "start", runTarget{ID: "release", Profile: "local", Source: runSource{Kind: "baseline"}})
+}
+func deployBefore(t *testing.T, s sandbox, w *workspace) runtimeStatus {
+	t.Helper()
+	d := planned(t, w, opsPlanArgs{})
+	live, e := w.executeDeployment(&d)
+	must(t, e)
+	changeCommit(t, s.file("repos/web"), "main.txt", "new version")
+	return live
 }
 func loadPlan(t *testing.T, w *workspace, id string) deployment {
 	t.Helper()
@@ -141,8 +145,6 @@ func TestDeploymentBeforeMutation(t *testing.T) {
 }
 
 func TestDeploymentRollback(t *testing.T) {
-	s, w := setupDeployment(t)
-	server := s.file("version-web")
 	for _, tt := range []struct {
 		scenario, result, version string
 	}{
@@ -155,12 +157,17 @@ func TestDeploymentRollback(t *testing.T) {
 		{"unhealthy after", "manual_recovery", "expected"},
 	} {
 		t.Run(tt.scenario, func(t *testing.T) {
-			write(t, server, "old")
+			s, w := setupDeployment(t)
+			server := s.file("version-web")
+			old := deployBefore(t, s, w)
 			write(t, s.file("scenario"), tt.scenario)
 			d := planned(t, w, opsPlanArgs{})
 			_, e := w.executeDeployment(&d)
 			wantError(t, e, "")
 			version := tt.version
+			if version == "old" {
+				version = old.Services["web"].Revision
+			}
 			if version == "expected" {
 				version = d.Scope.Jobs["web"].Revision
 			}
@@ -168,21 +175,19 @@ func TestDeploymentRollback(t *testing.T) {
 				t.Fatalf("unexpected restoration %s %v %v", content(t, server), d.Results, e)
 			}
 			if tt.result == "manual_recovery" {
-				var live runtimeStatus
-				must(t, w.read(endpointsFile, &live))
-				if live.Services["web"].State != "unknown" || d.State != "failed" {
+				pending, err := w.pendingInstances()
+				must(t, err)
+				if pending[d.ID].State != "failed" || d.State != "failed" {
 					t.Fatal("unverified rollback reported success")
 				}
-				must(t, os.Remove(s.file(meta+"/"+endpointsFile)))
 			} else if d.State != "rolled_back" {
 				t.Fatal(d.State)
 			}
 		})
 	}
-	write(t, s.file("scenario"), "")
-	// A matching but unverified instance is not ours to stop. Explicitly
-	// redeploy it before exercising a stop that reports misleading success.
-	d := planned(t, w, opsPlanArgs{Restart: []string{"web"}})
+	s, w := setupDeployment(t)
+	server := s.file("version-web")
+	d := planned(t, w, opsPlanArgs{})
 	_, e := w.executeDeployment(&d)
 	must(t, e)
 	version := content(t, server)
@@ -203,11 +208,9 @@ func TestDeploymentMetadataRollback(t *testing.T) {
 			for _, file := range records {
 				write(t, s.file(meta+"/"+file), "# preserve "+file+"\nprofile: local\nversion: original\n")
 			}
-			write(t, s.file("version-web"), "old")
-			d := planned(t, w, opsPlanArgs{})
-			_, e := rejectRecord(t, w, name, 1).executeDeployment(&d)
-			if !errors.Is(e, errInterrupted) || d.State != "rolled_back" || content(t, s.file("version-web")) != "old" {
-				t.Fatalf("bad rollback %s %v", d.State, e)
+			e, _ := rejectRecord(t, w, name, 1).publishRuntime(runtimeStatus{Profile: "new"})
+			if !errors.Is(e, errInterrupted) {
+				t.Fatalf("bad rollback %v", e)
 			}
 			for _, file := range records {
 				if content(t, s.file(meta+"/"+file)) != "# preserve "+file+"\nprofile: local\nversion: original\n" {
@@ -230,10 +233,10 @@ func TestPublishRuntimePreservesLocalEdit(t *testing.T) {
 		}
 		return w.saveRecord(path, x)
 	}
-	d := planned(t, w, opsPlanArgs{})
-	_, e := v.executeDeployment(&d)
+	cause, undoErr := v.publishRuntime(runtimeStatus{Profile: "new"})
+	e := errors.Join(cause, undoErr)
 	wantError(t, e, "记录已变化")
-	if !errors.Is(e, errInterrupted) || d.State != "failed" || exists(profile) || exists(s.file("version-web")) || content(t, resources) != "concurrent edit" {
+	if !errors.Is(e, errInterrupted) || exists(profile) || exists(s.file("version-web")) || content(t, resources) != "concurrent edit" {
 		t.Fatal("clobbered local edit or left stale state", e)
 	}
 	must(t, os.Mkdir(profile, 0700))

@@ -76,12 +76,15 @@ func TestIdentityOverridesAndStorage(t *testing.T) {
 		wantError(t, e, "配置")
 		_, e = w.person("app", "")
 		wantError(t, e, "配置")
-		_, e = w.personalBranch()
+		_, e = w.legacyBranch()
 		wantError(t, e, "配置")
 	})
 	must(t, w.save(identityFile, bindings{}))
-	_, e = w.personalBranch()
-	wantError(t, e, "别名")
+	alias, e := w.legacyBranch()
+	must(t, e)
+	if alias != "" {
+		t.Fatal("new identities must not create a personal branch")
+	}
 	t.Setenv("DEV_MGMT_HOME", "relative")
 	_, e = addIdentity(w, in)
 	wantError(t, e, "绝对路径")

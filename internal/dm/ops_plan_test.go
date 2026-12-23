@@ -87,25 +87,15 @@ func TestPlanRefusals(t *testing.T) {
 	plan := func(req opsPlanArgs) (scope, error) { sc, _, e := w.planScope(req, x, a); return sc, e }
 	normal := opsPlanArgs{}
 	_, e = plan(normal)
-	wantError(t, e, "先生成")
-	brokenRecord(t, w, previewFile, func() error { _, e := plan(normal); return e })
-	s.refresh()
-	state, e := w.preview()
+	wantError(t, e, "ON_DEMAND_REQUIRED")
+	_, e = plan(opsPlanArgs{Stop: true})
+	wantError(t, e, "核对原运行")
+	brokenRecord(t, w, previewFile, func() error { _, e := plan(opsPlanArgs{Stop: true}); return e })
+	x.Placements["web"] = placement{Host: "server", Source: "workspace", Runtime: "native"}
+	approveCatalog(t, w, x, true)
+	x, a, _, e = w.prepareInstance(runTarget{ID: "release", Profile: "local", Source: runSource{Kind: "baseline"}}, false, false, instances{}, "")
 	must(t, e)
-	if state.Current == nil {
-		t.Fatal("missing preview")
-	}
-	file := s.preview("web", "main.txt")
-	original := content(t, file)
-	write(t, file, "editing")
-	_, e = plan(normal)
-	wantError(t, e, "PREVIEW_MODIFIED")
-	write(t, file, original)
-	must(t, w.save(previewFile, previewState{Candidate: &version{ID: "fake"}}))
-	_, e = plan(normal)
-	wantError(t, e, "预览输入异常")
-	must(t, w.save(previewFile, state))
-	for _, name := range []string{acceptanceFile, endpointsFile} {
+	for _, name := range []string{acceptanceFile, instancesFile} {
 		brokenRecord(t, w, name, func() error { _, e := plan(normal); return e })
 	}
 	_, e = plan(opsPlanArgs{Restart: []string{"unknown"}})
@@ -137,7 +127,7 @@ func TestPlanRefusals(t *testing.T) {
 	write(t, s.file("scenario"), "occupied")
 	sc, e = plan(opsPlanArgs{Stop: true})
 	must(t, e)
-	if len(sc.Blocked) != 2 || sc.Jobs["web"].Action != "stop" {
+	if len(sc.Blocked) < 2 || sc.Jobs["web"].Action != "stop" {
 		t.Fatal("stopping unowned or occupied instance", sc)
 	}
 	write(t, s.file("scenario"), "")

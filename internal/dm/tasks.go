@@ -48,17 +48,6 @@ type task struct {
 	Repos   map[string]*taskRepo `json:"repositories" yaml:"repositories"`
 	Summary string               `json:"summary"`
 }
-type selection struct {
-	Tasks []entry `json:"tasks"`
-}
-type entry struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-}
-
-const selectionFile = "operations/preview.yaml"
-
 type byID struct {
 	ID string `json:"id"`
 }
@@ -111,34 +100,6 @@ func (w *workspace) tasks() ([]task, error) {
 	}
 	return all, nil
 }
-func (w *workspace) selected() (selection, error) {
-	var s selection
-	if err := w.read(selectionFile, &s); err != nil {
-		return s, err
-	}
-	seen := map[string]bool{}
-	for _, e := range s.Tasks {
-		if seen[e.ID] || valid(e.ID) != nil {
-			return s, errors.New("预览清单有重复或无效的 ID")
-		}
-		seen[e.ID] = true
-	}
-	return s, nil
-}
-func (w *workspace) enroll(t task, enabled bool) error {
-	s, err := w.selected()
-	if err != nil {
-		return err
-	}
-	for _, e := range s.Tasks {
-		if e.ID == t.ID {
-			return nil
-		}
-	}
-	s.Tasks = append(s.Tasks, entry{t.ID, t.Title, enabled})
-	return w.save(selectionFile, s)
-}
-
 func (w *workspace) checkout(t task, id string, write bool) (git, error) {
 	r, ok := t.Repos[id]
 	if !ok || r.Retired {
@@ -265,13 +226,17 @@ func (w *workspace) prepareRepo(t task, id string, in repoRequest, adopt bool) (
 	if in.Branch == r.Primary || in.Branch == r.Base || in.Branch == r.Delivery.Target {
 		return nil, errors.New("任务分支不能是原仓库主分支、基线或交付目标")
 	}
-	if alias, e := w.personalBranch(); e == nil && in.Branch == alias {
+	legacy, err := w.legacyBranch()
+	if err != nil {
+		return nil, err
+	}
+	if in.Branch == legacy || strings.HasPrefix(in.Branch, "local/") {
 		return nil, errors.New("不能使用个人主干")
 	}
 	if in.Base == "" {
 		in.Base = r.Base
 	}
-	if personal, e := w.personalBranch(); e == nil && in.Base == personal || strings.HasPrefix(in.Base, "local/") {
+	if in.Base == legacy || strings.HasPrefix(in.Base, "local/") {
 		return nil, errors.New("不能从个人主干开始开发")
 	}
 	if in.Base != r.Base && in.Target == "" {
@@ -521,9 +486,6 @@ func (w *workspace) createTrees(t task) (any, error) {
 			return t, e
 		}
 		return t, nil
-	}
-	if err := w.enroll(t, !pending && w.Config.Preview.Include); err != nil {
-		return t, err
 	}
 	t.State = "developing"
 	if pending {

@@ -34,13 +34,32 @@ func limitServices(s *opsSpec, names []string) (map[string]bool, error) {
 			return nil, errors.New("多实例复用前请核实外部依赖及其 resources")
 		}
 		if s.Placements[n].Source == "preview" {
-			return nil, errors.New("旧预览入口需先适配实例参数并重新核实脚本")
+			return nil, errors.New("RUNTIME_CHOICE_REQUIRED 旧预览入口需先适配实例参数并重新核实脚本")
 		}
 		for _, id := range s.Services[n].Build {
 			repos[id] = true
 		}
 	}
 	return repos, nil
+}
+
+// An empty profile is not a runnable service. File-only previews name the
+// repositories explicitly and use the same checked, fixed instance lifecycle.
+func (s *opsSpec) inputsFor(t runTarget) (map[string]bool, error) {
+	if len(t.FilesOnly) == 0 {
+		return limitServices(s, t.Services)
+	}
+	if len(s.Order) > 0 || len(t.Services) > 0 || t.Watch || !t.Fixed {
+		return nil, errors.New("files_only 仅用于空方案的固定文件预览，不能运行或监听服务")
+	}
+	need := map[string]bool{}
+	for _, id := range t.FilesOnly {
+		if valid(id) != nil || need[id] {
+			return nil, errors.New("文件预览仓库无效或重复")
+		}
+		need[id] = true
+	}
+	return need, nil
 }
 
 func (w *workspace) expandInputs(src runSource, need map[string]bool) (map[string][]task, []string, error) {
@@ -194,8 +213,20 @@ func (w *workspace) instanceCode(run *instanceRun, need map[string]bool) error {
 			direct := len(items) == 1 && src.Content == "working" && !run.Target.Fixed
 			if len(items) != 1 {
 				base, e := w.baseID(id, r, g, r.Base)
-				if e != nil || base == "" {
+				if e != nil || base == "" && len(items) == 0 {
 					return fmt.Errorf("请核对仓库 %s 的集成基线", id)
+				}
+				// resolveBase only returns an empty SHA for an unborn primary.
+				// Use the same private root as the tasks' first snapshots.
+				if base == "" {
+					who, err := w.person(id, "")
+					if err != nil {
+						return err
+					}
+					base, err = g.as(who).emptyBase()
+					if err != nil {
+						return err
+					}
 				}
 				c.Bases[id] = target{r.Base, base}
 			}
@@ -251,9 +282,6 @@ func (w *workspace) instanceCode(run *instanceRun, need map[string]bool) error {
 			if conf != nil {
 				return fmt.Errorf("组合冲突 %s/%s %v，保留原实例，请调整组合", conf.Task, conf.Repo, conf.Paths)
 			}
-			if e = w.retainPreview(v); e != nil {
-				return e
-			}
 			run.Code = v
 		}
 	}
@@ -265,15 +293,56 @@ func (w *workspace) instanceCode(run *instanceRun, need map[string]bool) error {
 	return nil
 }
 
-func (w *workspace) retainPreview(v version) error {
+func (w *workspace) retainPreview(v version) (err error) {
+	// A competing writer must never lose its ref. Only undo refs created by
+	// this publication and only while they still point at our exact commit.
+	ref := "refs/dev-mgmt/previews/" + v.ID
+	name := "state/previews/" + v.ID + ".yaml"
+	pending := v.Preparing
+	v.Preparing = ""
+	if pending != "" && pending != fingerprint(v) {
+		return errors.New("预览准备记录不符，保留现场")
+	}
+	// Preflight every repository before claiming a new ID. A retry may
+	// complete an interrupted write, but it never adopts a different SHA.
+	missing := map[string]git{}
 	for _, id := range keys(v.Heads) {
 		_, g, e := w.repo(id)
 		if e != nil {
 			return e
 		}
-		if _, e = g.run("update-ref", "refs/dev-mgmt/previews/"+v.ID, v.Heads[id]); e != nil {
+		head, e := g.rev(ref)
+		if e != nil {
 			return e
 		}
+		if head == "" {
+			missing[id] = g
+		} else if pending == "" || head != v.Heads[id] {
+			return errors.New("已有预览引用与准备记录不符，保留现场")
+		}
 	}
-	return w.save("state/previews/"+v.ID+".yaml", v)
+	if pending == "" {
+		draft := v
+		draft.Preparing = fingerprint(v)
+		if err = w.save(name, draft); err != nil {
+			return err
+		}
+	}
+	var undo []func() error
+	defer func() {
+		if err != nil {
+			for i := len(undo) - 1; i >= 0; i-- {
+				err = errors.Join(err, undo[i]())
+			}
+		}
+	}()
+	for _, id := range keys(missing) {
+		g := missing[id]
+		sha := v.Heads[id]
+		if _, e := g.run("update-ref", "--no-deref", ref, sha, ""); e != nil {
+			return e
+		}
+		undo = append(undo, func() error { _, e := g.run("update-ref", "--no-deref", "-d", ref, sha); return e })
+	}
+	return w.save(name, v)
 }

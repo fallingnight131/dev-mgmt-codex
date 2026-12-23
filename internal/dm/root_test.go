@@ -33,15 +33,14 @@ func TestUnbornSnapshotAndCommit(t *testing.T) {
 	must(t, os.MkdirAll(p, 0700))
 	gitTest(t, p, "init", "-q", "-b", "main")
 	s.setup(Object{"new": Object{"path": "repos/new"}})
-	useLegacySelection(s)
 	s.create("first", "new")
 	write(t, filepath.Join(s.tree("first", "new"), "welcome.txt"), "hello")
-	s.refresh()
+	s.files("new", "first")
 	if content(t, s.preview("new", "welcome.txt")) != "hello" {
 		t.Fatal("orphan preview")
 	}
 	s.commit("first", "new", "welcome.txt")
-	s.refresh()
+	s.files("new", "first")
 	if gitTest(t, p, "branch", "--show-current") != "main" || gitTest(t, p, "for-each-ref", "refs/heads/main") != "" {
 		t.Fatal("unintended initial commit")
 	}

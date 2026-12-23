@@ -8,143 +8,6 @@ import (
 	"testing"
 )
 
-func TestPreviewRollback(t *testing.T) {
-	s := lab(t)
-	setupRepos(s, "api", "web")
-	useLegacySelection(s)
-	w := s.workspace("ops")
-	s.refresh()
-	first, e := w.preview()
-	must(t, e)
-	for _, id := range []string{"api", "web"} {
-		changeCommit(t, s.file("repos/"+id), "main.txt", "next-"+id)
-	}
-	_, e = w.refresh(refreshArgs{Prepare: true})
-	must(t, e)
-	p, e := w.preview()
-	must(t, e)
-	v := p.Candidate
-	if v == nil || v.ID == first.Current.ID {
-		t.Fatal("missing candidate")
-	}
-	for _, test := range []struct {
-		checkpoint string
-		n          int
-	}{
-		{"update-ref", 1}, {"state/previews/", 1}, {"state/preview-transition.yaml", 1},
-		{"reset", 2}, {previewFile, 1},
-	} {
-		t.Run(test.checkpoint, func(t *testing.T) {
-			var failed *workspace
-			if strings.Contains(test.checkpoint, "/") {
-				failed = rejectRecord(t, w, test.checkpoint, test.n)
-			} else {
-				failed = rejectGit(t, w, test.n, test.checkpoint)
-			}
-			saved := p
-			wantError(t, failed.publish(&saved, v), errInterrupted.Error())
-			actual, e := w.preview()
-			must(t, e)
-			if actual.Current.ID != first.Current.ID || saved.Current.ID != first.Current.ID || actual.Candidate == nil {
-				t.Fatal("premature publication")
-			}
-			for _, id := range []string{"api", "web"} {
-				if content(t, s.preview(id, "main.txt")) != "base\n" || gitTest(t, filepath.Dir(s.preview(id, "main.txt")), "rev-parse", "HEAD") != first.Current.Heads[id] {
-					t.Fatal("partial preview", id)
-				}
-			}
-		})
-	}
-	must(t, w.publish(&p, v))
-	if p.Current.ID != v.ID || p.Candidate != nil {
-		t.Fatal("retry did not commit")
-	}
-	for _, id := range []string{"api", "web"} {
-		if content(t, s.preview(id, "main.txt")) != "next-"+id {
-			t.Fatal("wrong retry version", id)
-		}
-	}
-	// Rollback must not reset a tree that the user edited after its switch.
-	changed := interceptGit(t, w, 2, func(*exec.Cmd) ([]byte, error) {
-		write(t, s.preview("api", "main.txt"), "user edit")
-		return nil, errInterrupted
-	}, "reset")
-	e = changed.publish(&p, first.Current)
-	wantError(t, e, "PREVIEW_MODIFIED")
-	if content(t, s.preview("api", "main.txt")) != "user edit" || content(t, s.preview("web", "main.txt")) != "next-web" {
-		t.Fatal("rollback overwrote new edits")
-	}
-}
-func TestInitialPreviewInterruption(t *testing.T) {
-	s := lab(t)
-	setupRepos(s, "api", "web")
-	w := s.workspace("ops")
-	v := fixturePreview(t, s, w, "api", "web")
-	p := previewState{}
-	failed := rejectGit(t, w, 2, "worktree", "add")
-	wantError(t, failed.publish(&p, &v), "保留新建工作树")
-	if !exists(s.preview("api", "main.txt")) || exists(s.preview("web", "main.txt")) || p.Current != nil {
-		t.Fatal("unsafe partial initialization")
-	}
-	pins, e := w.pins()
-	must(t, e)
-	if pins[v.ID] == "" {
-		t.Fatal("lost interrupted candidate")
-	}
-	wantError(t, w.publish(&p, &v), "拒绝接管")
-}
-func TestPreviewChecks(t *testing.T) {
-	s := lab(t)
-	setupRepos(s, "web")
-	w := s.workspace("ops")
-	v := fixturePreview(t, s, w, "web")
-	wantError(t, w.verifyVersion(nil), "尚未创建")
-	for _, id := range []string{"../bad", "unregistered"} {
-		_, e := w.transition(id, nil, &v)
-		wantError(t, e, "")
-	}
-	brokenRecord(t, w, identityFile, func() error { _, e := w.transition("web", nil, &v); return e })
-	bad := v
-	bad.Input.Branch = "HEAD"
-	_, e := w.transition("web", nil, &bad)
-	wantError(t, e, "分支")
-	changed := v
-	changed.Input.Branch = "local/other"
-	_, e = w.transition("web", &changed, &v)
-	wantError(t, e, "别名")
-	bad = v
-	bad.Heads = map[string]string{"web": "unknown"}
-	wantError(t, w.publish(&previewState{}, &bad), "无效的预览提交")
-	wantError(t, w.verifyVersion(&bad), "无效的预览提交")
-	step, e := w.transition("web", nil, &v)
-	must(t, e)
-	failed := step
-	failed.Original = rejectGit(t, w, 1, "rev-parse", "--quiet").git(step.Original.dir)
-	wantError(t, failed.verify(), errInterrupted.Error())
-	block := s.file("blocked")
-	write(t, block, "user")
-	failed = step
-	failed.Path = filepath.Join(block, "tree")
-	wantError(t, failed.apply(), "")
-	must(t, step.apply())
-	wantError(t, step.apply(), "拒绝接管")
-	same, e := w.transition("web", &v, &v)
-	must(t, e)
-	must(t, same.apply())
-	for _, prefix := range [][]string{{"rev-parse", "--show-toplevel"}, {"rev-parse", "--absolute-git-dir"}, {"rev-parse", "--quiet"}, {"status"}} {
-		failed := same
-		failed.Original = rejectGit(t, w, 1, prefix...).git(same.Original.dir)
-		wantError(t, failed.verify(), errInterrupted.Error())
-	}
-	for _, in := range []refreshArgs{{Version: "invalid", Tasks: []string{}}, {Version: "missing"}, {Bases: map[string]string{"unknown": "x"}}, {Bases: map[string]string{"web": "missing"}}, {Tasks: []string{"missing"}}} {
-		_, e = w.refresh(in)
-		wantError(t, e, "")
-	}
-	must(t, w.save("state/previews/malformed.yaml", version{ID: "malformed"}))
-	_, e = w.refresh(refreshArgs{Version: "malformed"})
-	wantError(t, e, "不一致")
-}
-
 func TestSnapshotIsolation(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
@@ -221,5 +84,168 @@ func TestUnbornSnapshotFailure(t *testing.T) {
 	}
 	if gitTest(t, p, "for-each-ref", "refs/heads") != "" {
 		t.Fatal("created a formal branch during preview")
+	}
+}
+
+func TestFixedPreviewTransitionProtection(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web")
+	w := s.workspace("ops")
+	v := fixturePreview(t, s, w, "web")
+	head := v.Heads["web"]
+	repo := s.file("repos/web")
+	path := s.file("worktrees/preview/web")
+	old := transition{ID: "web", Path: path, Original: w.git(repo), Before: head, After: head, Branch: v.Input.Branch}
+	wantError(t, (transition{}).apply(), "无效")
+	wantError(t, old.apply(), "")
+	gitTest(t, repo, "worktree", "add", "-b", v.Input.Branch, path, head)
+	must(t, old.apply())
+	must(t, w.verifyVersion(&v))
+	wantError(t, w.verifyVersion(nil), "旧预览")
+	bad := v
+	bad.Input.Branch = "../escape"
+	bad.ID = "preview-" + fingerprint(bad.Input)[:24]
+	wantError(t, w.verifyVersion(&bad), "路径或分支")
+	bad.Heads = map[string]string{"lost": head}
+	wantError(t, w.verifyVersion(&bad), "")
+	old.After = changeCommit(t, repo, "main.txt", "updated")
+	wantError(t, old.apply(), "仅可切换")
+	for _, prefix := range [][]string{{"rev-parse", "--absolute-git-dir"}, {"rev-parse", "--quiet"}, {"status"}} {
+		failed := old
+		failed.Original = rejectGit(t, w, 1, prefix...).git(repo)
+		wantError(t, failed.apply(), errInterrupted.Error())
+	}
+	if gitTest(t, path, "rev-parse", "HEAD") != head || gitTest(t, path, "branch", "--show-current") != v.Input.Branch {
+		t.Fatal("touched the historic branch")
+	}
+}
+
+func TestPreviewReceiptProtection(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web", "api")
+	w := s.workspace("ops")
+	old := fixturePreview(t, s, w, "web", "api")
+	name := "state/previews/" + old.ID + ".yaml"
+	t.Run("broken", func(t *testing.T) {
+		corruptRecord(t, w, name)
+		_, _, e := w.compose(old.Input)
+		wantError(t, e, "配置")
+	})
+	t.Run("mismatch", func(t *testing.T) {
+		bad := old
+		bad.ID = "wrong"
+		must(t, w.save(name, bad))
+		_, _, e := w.compose(old.Input)
+		wantError(t, e, "不符")
+		must(t, w.save(name, old))
+	})
+	_, _, e := rejectGit(t, w, 1, "rev-parse", "--quiet").compose(old.Input)
+	wantError(t, e, errInterrupted.Error())
+	input := old.Input
+	input.Branch = "instance-fixed"
+	brokenRecord(t, w, identityFile, func() error { _, _, err := w.compose(input); return err })
+	_, _, e = w.compose(composition{Bases: map[string]target{"missing": {}}})
+	wantError(t, e, "")
+	ref := "refs/dev-mgmt/previews/preview-" + fingerprint(input)[:24]
+	assertNoRefs := func() {
+		t.Helper()
+		for _, id := range []string{"api", "web"} {
+			if got := gitTest(t, s.file("repos/"+id), "for-each-ref", ref); got != "" {
+				t.Fatal("unpublished reference", id, got)
+			}
+		}
+	}
+	_, _, e = rejectGit(t, w, 2, "update-ref").compose(input)
+	wantError(t, e, errInterrupted.Error())
+	assertNoRefs()
+	_, _, e = rejectRecord(t, w, "state/previews/", 1).compose(input)
+	wantError(t, e, errInterrupted.Error())
+	assertNoRefs()
+	web := s.file("repos/web")
+	other := changeCommit(t, web, "main.txt", "new head")
+	gitTest(t, web, "update-ref", ref, other)
+	_, _, e = w.compose(input)
+	wantError(t, e, "")
+	if gitTest(t, web, "rev-parse", ref) != other || gitTest(t, s.file("repos/api"), "for-each-ref", ref) != "" {
+		t.Fatal("overwrote concurrent ref")
+	}
+}
+
+func TestPreviewMergeFailures(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web")
+	w := s.workspace("ops")
+	repo := s.file("repos/web")
+	base := gitTest(t, repo, "rev-parse", "HEAD")
+	tip := changeCommit(t, repo, "other", "change")
+	c := composition{Branch: "instance-fixed", Bases: map[string]target{"web": {Base: "main", SHA: base}}, Tasks: []inputTask{{ID: "task", Repos: map[string]snapshot{"web": {Commit: tip}}}}}
+	for _, prefix := range [][]string{{"rev-parse", "--quiet"}, {"commit-tree"}} {
+		_, _, e := rejectGit(t, w, 1, prefix...).compose(c)
+		wantError(t, e, errInterrupted.Error())
+	}
+	if gitTest(t, repo, "for-each-ref", "refs/dev-mgmt/previews/") != "" {
+		t.Fatal("retained an incomplete version")
+	}
+}
+
+func TestUnbornCombination(t *testing.T) {
+	s := lab(t)
+	p := s.file("repos/empty")
+	must(t, os.MkdirAll(p, 0700))
+	gitTest(t, p, "init", "-q", "-b", "main")
+	s.setup(Object{"empty": Object{"path": "repos/empty"}})
+	for _, id := range []string{"1", "2"} {
+		s.create(id, "empty")
+		write(t, filepath.Join(s.tree(id, "empty"), id+".txt"), id)
+	}
+	s.files("empty", "1", "2")
+	if gitTest(t, p, "branch", "--show-current") != "main" || gitTest(t, p, "branch", "--list", "main") != "" {
+		t.Fatal("preview wrote to primary")
+	}
+	if content(t, s.preview("empty", "1.txt")) != "1" || content(t, s.preview("empty", "2.txt")) != "2" || exists(s.file("worktrees/preview")) {
+		t.Fatal("bad first preview")
+	}
+}
+
+func TestInterruptedPreviewPublication(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web", "api")
+	w := s.workspace("ops")
+	targets := []runTarget{{ID: "sample", FilesOnly: []string{"web", "api"}, Source: runSource{Kind: "baseline"}}}
+	input := composition{Branch: "instance-fixed", Bases: map[string]target{}, Tasks: []inputTask{}}
+	for _, id := range targets[0].FilesOnly {
+		input.Bases[id] = target{"main", gitTest(t, s.file("repos/"+id), "rev-parse", "HEAD")}
+	}
+	id := "preview-" + fingerprint(input)[:24]
+	name := "state/previews/" + id + ".yaml"
+	ref := "refs/dev-mgmt/previews/" + id
+	s.interrupt("ops", "ops plan", Object{"targets": targets}, name, 2)
+	var draft version
+	must(t, w.read(name, &draft))
+	if draft.Preparing == "" || s.ok("ops", "preview prune", nil)["protected"].(Object)[id] == nil {
+		t.Fatal("missing draft")
+	}
+	_, e := w.savedSource(runSource{Kind: "saved", Version: id}, map[string]bool{"web": true})
+	wantError(t, e, "不可用")
+	damaged := draft
+	damaged.Created = "changed"
+	must(t, w.save(name, damaged))
+	_, _, e = w.compose(input)
+	wantError(t, e, "准备记录")
+	must(t, w.save(name, draft))
+	web := s.file("repos/web")
+	gitTest(t, web, "update-ref", "-d", ref, draft.Heads["web"])
+	_, _, e = rejectGit(t, w, 1, "rev-parse", "--quiet").compose(input)
+	wantError(t, e, errInterrupted.Error())
+	_, _, e = rejectRecord(t, w, name, 1).compose(input)
+	wantError(t, e, errInterrupted.Error())
+	if gitTest(t, web, "for-each-ref", ref) != "" || gitTest(t, s.file("repos/api"), "rev-parse", ref) != draft.Heads["api"] {
+		t.Fatal("partial resume discarded earlier work")
+	}
+	s.ok("ops", "ops plan", Object{"targets": targets})
+	ready, e := w.savedSource(runSource{Kind: "saved", Version: id}, map[string]bool{"web": true})
+	must(t, e)
+	if ready.Preparing != "" || ready.Created != draft.Created || gitTest(t, web, "rev-parse", ref) != draft.Heads["web"] {
+		t.Fatal("regenerated interrupted version")
 	}
 }

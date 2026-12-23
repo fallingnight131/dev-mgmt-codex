@@ -22,6 +22,7 @@ type buildOutput struct {
 	SHA  string `json:"sha256" yaml:"sha256"`
 }
 type job struct {
+	Runtime  string       `json:"runtime,omitempty" yaml:"runtime,omitempty"`
 	Host     string       `json:"host"`
 	Address  string       `json:"address"`
 	Action   string       `json:"action"`
@@ -132,9 +133,9 @@ func (w *workspace) serviceVersion(spec opsSpec, id string, v *version, jobs map
 	return fingerprint([]any{id, s, refs, deps, scripts, spec.Placements[id]}), nil
 }
 func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *version, error) {
-	sc := scope{Args: in, Config: spec.Hash, Jobs: map[string]job{}, Order: slices.Clone(spec.Order), Prompts: []string{}, Shared: []string{}, Blocked: []string{}, Tasks: []string{}}
-	if len(spec.Order) == 0 {
-		return sc, nil, errors.New("当前运行方案没有服务")
+	sc := scope{Args: in, Config: spec.Hash, Jobs: map[string]job{}, Order: append([]string{}, spec.Order...), Prompts: []string{}, Shared: []string{}, Blocked: []string{}, Tasks: []string{}}
+	if len(spec.Order) == 0 && (spec.Run == nil || len(spec.Run.Target.FilesOnly) == 0) {
+		return sc, nil, errors.New("SETUP_REQUIRED 当前运行方案没有服务，请先 ops discover，禁止自行调用旧脚本")
 	}
 	sc.Args.Profile = spec.Profile
 	if sc.Args.Restart == nil {
@@ -188,7 +189,7 @@ func (w *workspace) planScope(in opsPlanArgs, spec opsSpec, a trust) (scope, *ve
 				sc.Blocked = append(sc.Blocked, id+" 实例归属或实际版本发生变化，请先核对")
 			}
 		}
-		j := job{Host: b.Host, Address: env.Address, Before: before, Action: "reuse", Revision: before.Revision}
+		j := job{Runtime: b.Runtime, Host: b.Host, Address: env.Address, Before: before, Action: "reuse", Revision: before.Revision}
 		if s.Update == "reuse" {
 			if before.State != "healthy" && !in.Stop {
 				sc.Blocked = append(sc.Blocked, id+" 外部依赖不可用")

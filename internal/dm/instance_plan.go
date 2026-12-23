@@ -30,12 +30,17 @@ func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instan
 	if e != nil {
 		return s, a, nil, e
 	}
-	need, e := limitServices(&s, t.Services)
+	need, e := s.inputsFor(t)
 	if e != nil {
 		return s, a, nil, e
 	}
+	if !stop {
+		if err := s.requireRuntimes(); err != nil {
+			return s, a, nil, err
+		}
+	}
 	if len(need) == 0 {
-		return s, a, nil, errors.New("请为所选实例配置工作区服务")
+		return s, a, nil, errors.New("SETUP_REQUIRED 请为所选实例配置工作区服务，先 ops discover，禁止直接调用历史脚本")
 	}
 	old := live[t.ID]
 	if old.Version != "" && (old.Config != s.Hash || fingerprint(old.Run.Target) != fingerprint(t)) {
@@ -77,14 +82,10 @@ func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
 		a.Restart = []string{}
 	}
 	sc := scope{Args: a, Jobs: map[string]job{}, Tasks: []string{}, Order: []string{}, Prompts: []string{}, Shared: []string{}, Blocked: []string{}}
-	old, e := w.liveRecord(nil)
-	if e != nil {
+	if e := w.checkLegacyServices(); e != nil {
 		return sc, e
 	}
-	if old.Version != "" || len(old.Services) > 0 {
-		return sc, errors.New("原运行方案仍在使用，先确认交接，保留已有服务")
-	}
-	if e = w.checkInterrupted(); e != nil {
+	if e := w.checkInterrupted(); e != nil {
 		return sc, e
 	}
 	live, e := w.instances()
@@ -119,6 +120,11 @@ func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
 				}
 			}
 		}
+		if prev := live[t.ID]; prev.Version != "" && prev.Run.Code.ID != s.Run.Code.ID {
+			if e = w.verifyInstance(prev.Run); e != nil {
+				return sc, e
+			}
+		}
 		one, _, err := w.planScope(unit, s, trust)
 		if err != nil {
 			return sc, err
@@ -148,9 +154,23 @@ func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
 	return sc, nil
 }
 
+func (w *workspace) checkLegacyServices() error {
+	old, e := w.liveRecord(nil)
+	if e != nil {
+		return e
+	}
+	if old.Version != "" || len(old.Services) > 0 {
+		return errors.New("原运行方案仍在使用，先确认交接，保留此前管理的服务")
+	}
+	return nil
+}
+
 func (w *workspace) executionSpec(sc scope) (opsSpec, trust, error) {
 	if sc.Run == nil {
 		return w.trusted(sc.Args.Profile)
+	}
+	if e := w.checkLegacyServices(); e != nil {
+		return opsSpec{}, trust{}, e
 	}
 	live, e := w.instances()
 	if e != nil {
@@ -171,10 +191,8 @@ func (w *workspace) selectVersion(in opsPlanArgs, s opsSpec, sc *scope) (*versio
 	if s.Run != nil {
 		return &s.Run.Code, nil
 	}
-	for _, n := range s.Order {
-		if s.Placements[n].Source == "workspace" {
-			return nil, errors.New("需要通过 ops resolve 选择实例与代码来源")
-		}
+	if !in.Stop || len(in.Restart) > 0 {
+		return nil, errors.New("ON_DEMAND_REQUIRED 请通过 ops resolve 和 targets 明确选择运行实例，旧方案仅可停止已登记服务")
 	}
 	if e := w.checkInterrupted(); e != nil {
 		return nil, e
@@ -192,21 +210,14 @@ func (w *workspace) selectVersion(in opsPlanArgs, s opsSpec, sc *scope) (*versio
 	if e != nil {
 		return nil, e
 	}
-	if p.Current != nil {
-		sc.Current = p.Current.ID
-		if e = w.verifyVersion(p.Current); e != nil {
-			return nil, e
-		}
+
+	old, e := w.liveRecord(nil)
+	if e != nil || old.Profile != s.Profile || p.Current == nil || old.Version == "" || old.Version != p.Current.ID || old.Config != s.Hash {
+		return nil, errors.New("请核对原运行方案、服务及停止范围")
 	}
-	v := p.Current
-	if !in.Stop && p.Candidate != nil {
-		v = p.Candidate
+	if e = w.verifyVersion(p.Current); e != nil {
+		return nil, e
 	}
-	if v == nil {
-		return nil, errors.New("先生成本轮预览")
-	}
-	if v.ID != "preview-"+fingerprint(v.Input)[:24] {
-		return nil, errors.New("预览输入异常")
-	}
-	return v, nil
+	sc.Current = p.Current.ID
+	return p.Current, nil
 }

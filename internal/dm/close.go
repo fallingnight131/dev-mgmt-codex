@@ -71,11 +71,11 @@ func (w *workspace) retirementFor(t task, id string, policy closePolicy) (retire
 	if tr.Origin != nil {
 		result.Resolution = tr.Origin.Resolution
 	}
-	personal, e := w.personalBranch()
+	personal, e := w.legacyBranch()
 	if e != nil {
 		return result, e
 	}
-	if tr.Branch == r.Primary || tr.Branch == r.Delivery.Target || tr.Branch == r.Base || tr.Branch == tr.Delivery.Target || tr.Branch == personal || g.branchName(tr.Branch) != nil || tr.Worktree != "worktrees/tasks/"+t.ID+"/"+id {
+	if tr.Branch == r.Primary || tr.Branch == r.Delivery.Target || tr.Branch == r.Base || tr.Branch == tr.Delivery.Target || tr.Branch == personal || strings.HasPrefix(tr.Branch, "local/") || g.branchName(tr.Branch) != nil || tr.Worktree != "worktrees/tasks/"+t.ID+"/"+id {
 		return result, errors.New("分支或路径归属不符")
 	}
 	var rec recovery
@@ -207,42 +207,10 @@ func (w *workspace) closePlanFor(t task, policy closePolicy) (closePlan, error) 
 		}
 	}
 	if err := w.checkInstanceTask(t.ID, ""); err != nil {
+		if !errors.Is(err, errRuntimeInUse) {
+			return p, err
+		}
 		p.Blocked = append(p.Blocked, err.Error())
-	}
-	v, e := w.preview()
-	if e != nil {
-		return p, e
-	}
-	if v.Current != nil {
-		if _, ok := v.Current.Input.find(t.ID); ok {
-			p.Blocked = append(p.Blocked, "任务仍在预览，请核对交付并刷新")
-		}
-	}
-	if v.Candidate != nil {
-		if _, ok := v.Candidate.Input.find(t.ID); ok {
-			p.Blocked = append(p.Blocked, "任务仍在预览候选中")
-		}
-	}
-	if v.Pending != nil {
-		if _, ok := v.Pending.find(t.ID); ok {
-			p.Blocked = append(p.Blocked, "仍有待更新的预览依赖")
-		}
-	}
-	var rt runtimeStatus
-	if e = optional(w.read(endpointsFile, &rt)); e != nil {
-		return p, e
-	}
-	if rt.Version != "" {
-		var running version
-		if valid(rt.Version) != nil {
-			return p, errors.New("实际运行版本异常")
-		}
-		if e = w.read("state/previews/"+rt.Version+".yaml", &running); e != nil {
-			return p, e
-		}
-		if _, ok := running.Input.find(t.ID); ok {
-			p.Blocked = append(p.Blocked, "运行服务仍在使用任务版本")
-		}
 	}
 	var s sessions
 	if e = w.read(sessionsFile, &s); e != nil {
@@ -316,14 +284,6 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 	}
 	if e = protectClosure(w, p); e != nil {
 		return p, e
-	}
-	s, e := w.selected()
-	if e != nil {
-		return nil, e
-	}
-	s.Tasks = slices.DeleteFunc(s.Tasks, func(x entry) bool { return x.ID == t.ID })
-	if e = w.save(selectionFile, s); e != nil {
-		return nil, e
 	}
 	t.State = "closing"
 	t.Summary = in.Summary

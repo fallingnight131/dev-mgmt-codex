@@ -28,10 +28,10 @@ func TestInstanceServiceBinding(t *testing.T) {
 	existing := service{Update: "reuse", Actions: commands{"probe": api.Actions["probe"]}}
 	must(t, w.save("services.yaml", Object{"services": Object{"web": web, "api": api, "db": existing, "worker": cfg.Services["web"]}}))
 	services := Object{
-		"web":    placement{Source: "workspace", Host: "server", Port: 36651, PortEnd: 36689, Resources: []resourceUse{{"path", "data/{instance}", "exclusive", ""}}},
-		"api":    placement{Source: "workspace", Host: "server", Port: 36651, PortEnd: 36689, Resources: []resourceUse{{"queue", "events/{instance}", "exclusive", ""}}},
+		"web":    placement{Source: "workspace", Runtime: "native", Host: "server", Port: 36651, PortEnd: 36689, Resources: []resourceUse{{"path", "data/{instance}", "exclusive", ""}}},
+		"api":    placement{Source: "workspace", Runtime: "native", Host: "server", Port: 36651, PortEnd: 36689, Resources: []resourceUse{{"queue", "events/{instance}", "exclusive", ""}}},
 		"db":     placement{Source: "existing", Host: "server", Connection: "db-dev", Resources: []resourceUse{{"database", "cluster/dev", "shared", ""}}},
-		"worker": placement{Source: "workspace", Host: "server", Resources: []resourceUse{{"queue", "same-worker", "exclusive", ""}}},
+		"worker": placement{Source: "workspace", Runtime: "native", Host: "server", Resources: []resourceUse{{"queue", "same-worker", "exclusive", ""}}},
 	}
 	must(t, w.save("operations/profiles/local.yaml", Object{"services": services}))
 	cfg = approveProfile(t, w, "local", true)
@@ -138,8 +138,8 @@ func TestInstanceStaleQueueAndWithdraw(t *testing.T) {
 	}
 	q, e := w.nextAcceptance(acceptance{Queue: []queued{{}}})
 	must(t, e)
-	assertField(t, q, "state", "candidate")
-	if w.latestInputs(batch{Instance: "history"}, s.task("1"), inputTask{}) {
+	assertField(t, q, "state", "waiting")
+	if w.latestInputs(batch{Instance: "history"}) {
 		t.Fatal("historical request silently became latest")
 	}
 	bat := batch{Instance: "combo", Profile: "local", Version: live["combo"].Run.Code}

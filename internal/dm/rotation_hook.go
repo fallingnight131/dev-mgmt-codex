@@ -52,7 +52,7 @@ func hookOutput(in io.Reader) Object {
 	return Object{}
 }
 
-const dispatchHint = "本项目使用 dev-mgmt。若用户请求启动、运行、重启、停止、构建或部署项目服务，先使用 dev-mgmt:workspace 的 ops route。主工作会话不得直接运行脚本或启动服务。由运维用 ops resolve 确认分别运行、组合或全部集成，检查数据库、队列和登录占用。核实已绑定的运维管理会话，缺少本次跨会话发送授权时先询问；若已有进程，交接现场并避免重复启动。仅咨询时不执行。"
+const dispatchHint = "本项目使用 dev-mgmt。若用户请求启动、运行、重启、停止、构建或部署项目服务，先使用 dev-mgmt:workspace 的 ops route。主工作会话不得直接运行脚本或启动服务。由运维用 ops resolve 确认分别运行、组合或全部集成，检查数据库、队列和登录占用。无服务、缺运行方式或冲突时先 ops discover，弹框确认并用 ops choose 保存，禁止绕过计划直接跑脚本。核实已绑定的运维管理会话，缺少本次跨会话发送授权时先询问；若已有进程，交接现场并避免重复启动。仅咨询时不执行。"
 
 func (w *workspace) lifecycle(a lifecycleEvent) string {
 	if a.Event != "UserPromptSubmit" {

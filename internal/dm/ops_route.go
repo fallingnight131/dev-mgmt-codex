@@ -58,7 +58,9 @@ func routeOperations(w *workspace, a opsRouteArgs) (any, error) {
 	result["tasks"] = a.Tasks
 	result["origin_task"] = s.find(w.Actor).Task
 	result["existing"] = a.Existing
-	result["instructions"] = "由运维用 ops resolve 区分分别运行、组合和全部集成，核对运行方案、现有进程、端口、容器、数据库、队列和登录入口。歧义或干扰先弹框确认，复用现场，只补必要操作，回报就绪检查和访问地址。"
+	result["direct_launch_allowed"] = false
+	result["next_command"] = "ops resolve"
+	result["instructions"] = "路由只核对职责，不是启动授权。由运维用 ops resolve 区分分别运行、组合和全部集成。方案为空、待选择或与现场不符时先 ops discover，弹框逐服务确认 Docker、Compose 或本机运行，ops choose 持久化。不得绕过计划调用历史脚本。核对运行方案、现有进程、端口、容器、数据库、队列和登录入口。歧义或干扰先弹框确认，复用现场，只补必要操作，回报就绪检查和访问地址。"
 	return result, nil
 }
 

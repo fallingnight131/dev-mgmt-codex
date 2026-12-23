@@ -25,6 +25,9 @@ func (w *workspace) retained(v version) (bool, error) {
 	if v.ID != "preview-"+fingerprint(v.Input)[:24] || len(v.Heads) != len(v.Input.Bases) {
 		return false, errors.New("预览清单与标识不匹配")
 	}
+	if v.Preparing != "" {
+		return false, nil
+	}
 	missing := 0
 	for id, sha := range v.Heads {
 		if !objectID(sha) {
@@ -237,6 +240,10 @@ func prunePreviews(w *workspace, in pruneArgs) (any, error) {
 		}
 		if v.ID != id {
 			return nil, errors.New("预览记录 ID 不匹配")
+		}
+		if v.Preparing != "" {
+			pinned[id] = "预览生成中，按原输入重试"
+			continue
 		}
 		present, e := w.retained(v)
 		if e != nil {

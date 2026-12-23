@@ -11,22 +11,20 @@ func acceptanceProject(t *testing.T, shared bool) (sandbox, *workspace, string) 
 	t.Helper()
 	s := lab(t)
 	setupRepos(s, "web")
-	useLegacySelection(s)
 	s.create("1", "web")
 	write(t, filepath.Join(s.tree("1", "web"), "main.txt"), "export")
-	s.refresh()
 	w := s.workspace("ops")
-	w.Config.Preview.Refresh = false
 	if shared {
-		setupOps(s)
-		d := planned(t, w, opsPlanArgs{})
-		_, e := w.executeDeployment(&d)
-		must(t, e)
+		setupManaged(s)
+		applyTargets(s, "start", instanceTarget("release", "1"))
+	} else {
+		s.files("web", "1")
 	}
-	p, e := w.preview()
+	m, e := w.instances()
 	must(t, e)
-	return s, w, p.Current.ID
+	return s, w, m["release"].Version
 }
+
 func currentBatch(t *testing.T, w *workspace, phase string) *batch {
 	t.Helper()
 	a, e := w.acceptance()
@@ -41,7 +39,7 @@ func currentBatch(t *testing.T, w *workspace, phase string) *batch {
 
 func TestSharedAcceptanceCheckpoints(t *testing.T) {
 	s, w, ver := acceptanceProject(t, true)
-	r := request{ID: "export", Task: "1", Criteria: "output", Cases: []string{"export"}, Version: ver}
+	r := request{Instance: "release", ID: "export", Task: "1", Criteria: "output", Cases: []string{"export"}, Version: ver}
 	_, e := requestAcceptance(w, r)
 	must(t, e)
 	lock := s.file("lock")
@@ -61,16 +59,16 @@ func TestSharedAcceptanceCheckpoints(t *testing.T) {
 	}{
 		{"cases.yaml", 1}, {"manifest.yaml", 1}, {acceptanceFile, 1}, {acceptanceFile, 2},
 	} {
-		_, e = beginAcceptance(rejectRecord(t, w, tt.file, tt.n), startBatch{})
+		_, e = beginAcceptance(rejectRecord(t, w, tt.file, tt.n), startBatch{Instance: "release"})
 		wantError(t, e, errInterrupted.Error())
 		queued()
 	}
 	write(t, s.file("scenario"), "refuse lease")
-	_, e = beginAcceptance(w, startBatch{})
+	_, e = beginAcceptance(w, startBatch{Instance: "release"})
 	wantError(t, e, "拒绝")
 	queued()
 	write(t, s.file("scenario"), "changed on pin")
-	_, e = beginAcceptance(w, startBatch{})
+	_, e = beginAcceptance(w, startBatch{Instance: "release"})
 	wantError(t, e, "实际版本发生变化")
 	queued()
 	if content(t, server) != "another-deployment" {
@@ -79,7 +77,7 @@ func TestSharedAcceptanceCheckpoints(t *testing.T) {
 	write(t, server, original)
 	write(t, s.file("scenario"), "")
 	// Terminate after obtaining the lease and before making the batch usable.
-	s.interrupt("ops", "acceptance start", Object{}, acceptanceFile, 2)
+	s.interrupt("ops", "acceptance start", Object{"instance_id": "release"}, acceptanceFile, 2)
 	b := currentBatch(t, w, "pinning")
 	if content(t, lock) != b.ID || !slices.Equal(b.Pinned, []string{"server"}) {
 		t.Fatal("lost lease owner")
@@ -122,9 +120,9 @@ func TestSharedAcceptanceCheckpoints(t *testing.T) {
 
 func TestSharedAcceptanceRelease(t *testing.T) {
 	s, w, ver := acceptanceProject(t, true)
-	_, e := requestAcceptance(w, request{ID: "test", Task: "1", Cases: []string{"manual"}, Criteria: "healthy", Version: ver})
+	_, e := requestAcceptance(w, request{Instance: "release", ID: "test", Task: "1", Cases: []string{"manual"}, Criteria: "healthy", Version: ver})
 	must(t, e)
-	_, e = beginAcceptance(w, startBatch{})
+	_, e = beginAcceptance(w, startBatch{Instance: "release"})
 	must(t, e)
 	b := currentBatch(t, w, "")
 	server := s.file("version-web")
@@ -180,16 +178,16 @@ func TestLostPinReceipt(t *testing.T) {
 	s, w, ver := acceptanceProject(t, true)
 	for _, mode := range []string{"lost lease receipt", "empty lease receipt"} {
 		t.Run(mode, func(t *testing.T) {
-			_, e := requestAcceptance(w, request{Task: "1", Version: ver, Criteria: "verified", Cases: []string{"export"}})
+			_, e := requestAcceptance(w, request{Instance: "release", Task: "1", Version: ver, Criteria: "verified", Cases: []string{"export"}})
 			must(t, e)
 			write(t, s.file("scenario"), mode)
-			_, e = beginAcceptance(w, startBatch{})
+			_, e = beginAcceptance(w, startBatch{Instance: "release"})
 			wantError(t, e, "占用回执不完整")
 			active := currentBatch(t, w, "pinning")
 			if content(t, s.file("lock")) != active.ID {
 				t.Fatal("lost actual lease owner")
 			}
-			_, e = beginAcceptance(w, startBatch{})
+			_, e = beginAcceptance(w, startBatch{Instance: "release"})
 			wantError(t, e, "FROZEN")
 			write(t, s.file("scenario"), "")
 			_, e = finishAcceptance(w, finishArgs{Batch: active.ID, JobsStopped: true, Interrupt: true, Confirm: true, Reason: "已核实原批次，重新验收"})

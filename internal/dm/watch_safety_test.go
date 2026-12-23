@@ -24,9 +24,7 @@ func TestWatcherForcedTermination(t *testing.T) {
 		_, e = watchPreview(w, watchArgs{Poll: 60})
 		t.Fatalf("watcher exited before termination: %v", e)
 	}
-	s := lab(t)
-	setupRepos(s, "web")
-	useLegacySelection(s)
+	s, _ := instanceLab(t, "web")
 	s.create("1", "web")
 	task := s.tree("1", "web")
 	p := filepath.Join(task, "main.txt")
@@ -34,6 +32,9 @@ func TestWatcherForcedTermination(t *testing.T) {
 	gitTest(t, task, "add", "main.txt")
 	write(t, p, "first")
 	write(t, filepath.Join(task, ".env"), "local test data")
+	a := instanceTarget("one", "1")
+	a.Watch = true
+	applyTargets(s, "start", a)
 	w := s.workspace("ops")
 	exe, e := os.Executable()
 	must(t, e)
@@ -61,7 +62,7 @@ func TestWatcherForcedTermination(t *testing.T) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	if state.Status == "retry" || content(t, s.preview("web", "main.txt")) != "first" {
+	if state.Status == "retry" || content(t, s.file("observed-one-web")) != "first" {
 		t.Fatal(state)
 	}
 	must(t, child.Process.Kill())
@@ -74,12 +75,12 @@ func TestWatcherForcedTermination(t *testing.T) {
 	write(t, p, "after restart")
 	out, e := watchPreview(w, watchArgs{Once: true})
 	must(t, e)
-	if replacement := out.(watcherState); replacement.ID == state.ID || replacement.Status != "updated" {
+	if replacement := out.(watcherState); replacement.ID == state.ID || replacement.Instances["one"] != "updated" {
 		t.Fatal(replacement)
 	}
 	_, e = stopWatch(w, byID{ID: state.ID})
 	wantError(t, e, "不匹配")
-	if content(t, s.preview("web", "main.txt")) != "after restart" || exists(s.preview("web", ".env")) || content(t, p) != "after restart" || gitTest(t, task, "show", ":main.txt") != "staged" || content(t, filepath.Join(task, ".env")) != "local test data" {
+	if content(t, s.file("observed-one-web")) != "after restart" || exists(s.file("worktrees/preview")) || content(t, p) != "after restart" || gitTest(t, task, "show", ":main.txt") != "staged" || content(t, filepath.Join(task, ".env")) != "local test data" {
 		t.Fatal("restarting the watcher lost private or staged edits")
 	}
 }

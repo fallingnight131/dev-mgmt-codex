@@ -8,12 +8,13 @@ import (
 )
 
 func TestSaveWatcher(t *testing.T) {
-	s := lab(t)
-	setupRepos(s, "web")
-	useLegacySelection(s)
+	s, _ := instanceLab(t, "web")
 	s.create("1", "web")
 	dev := filepath.Join(s.tree("1", "web"), "main.txt")
 	write(t, dev, "v1")
+	a := instanceTarget("one", "1")
+	a.Watch = true
+	applyTargets(s, "start", a)
 	watcher, e := openWorkspace(s.dir, "ops")
 	must(t, e)
 	reader, e := openWorkspace(s.dir, "ops")
@@ -37,7 +38,7 @@ func TestSaveWatcher(t *testing.T) {
 		for time.Since(start) < 60*time.Second {
 			_ = reader.read("state/watcher.yaml", &state)
 			if state.ID != "" && state.Status != "retry" {
-				if data, e := os.ReadFile(s.preview("web", "main.txt")); e == nil && string(data) == want {
+				if data, e := os.ReadFile(s.file("observed-one-web")); e == nil && string(data) == want {
 					return
 				}
 			}

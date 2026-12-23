@@ -42,10 +42,9 @@ type config struct {
 		Template string `yaml:"personal_branch"`
 	}
 	Preview struct {
-		Include     bool `yaml:"auto_include_new_tasks"`
-		Refresh     bool `yaml:"auto_refresh"`
-		Watch       bool `yaml:"watch_user_saves"`
-		Uncommitted bool `yaml:"include_uncommitted"`
+		LegacyRefresh *bool `yaml:"auto_refresh"`
+		Watch         bool  `yaml:"watch_user_saves"`
+		Uncommitted   bool  `yaml:"include_uncommitted"`
 	}
 	Commit struct {
 		Language     string
@@ -311,7 +310,8 @@ func (w *workspace) lock(name string) (func(), error) {
 }
 func (w *workspace) readConfig() error {
 	var c config
-	c.Rotation.Cooldown = 50 // Only for an explicit legacy "later" request.
+	c.Git.Template = "local/{alias}" // Protect legacy personal branches, never create them.
+	c.Rotation.Cooldown = 50         // Only for an explicit legacy "later" request.
 	if err := yaml.Unmarshal(defaults, &c); err != nil {
 		return err
 	}
@@ -330,6 +330,10 @@ func (w *workspace) readConfig() error {
 	if err := c.Rotation.validate(); err != nil {
 		return err
 	}
+	if c.Preview.LegacyRefresh != nil && !*c.Preview.LegacyRefresh {
+		c.Preview.Watch = false
+	}
+	c.Acceptance.Environment = "instance"
 	w.Config = c
 	return nil
 }

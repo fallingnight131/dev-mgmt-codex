@@ -27,7 +27,7 @@ func (w *workspace) nextAcceptance(a acceptance) (Object, error) {
 		r := live[req.Instance]
 		switch {
 		case req.Instance == "":
-			item["action"] = "check_preview"
+			item["reason"] = "旧请求需确认固定实例，将请求 ID 加入 acceptance start 的 requests"
 		case r.Version == "" || r.Profile != req.Profile:
 			item["reason"] = "等待目标实例和运行方案"
 		case r.Hold != "":
@@ -124,25 +124,9 @@ func withdrawAcceptance(w *workspace, in withdrawArgs) (any, error) {
 	return nil, errors.New("请求未排队，活动批次请按原流程结束")
 }
 
-func (w *workspace) batchVersion(in *startBatch) (*version, error) {
+func (w *workspace) batchVersion(in *startBatch) (*instanceRun, error) {
 	if in.Instance == "" {
-		live, e := w.instances()
-		if e != nil {
-			return nil, e
-		}
-		for _, r := range live {
-			if r.Version != "" {
-				return nil, errors.New("已有独立实例，请指定 instance_id，避免冻结错误的预览")
-			}
-		}
-		p, e := w.preview()
-		if e != nil {
-			return nil, e
-		}
-		if e = w.verifyVersion(p.Current); e != nil {
-			return nil, e
-		}
-		return p.Current, nil
+		return nil, errors.New("请指定固定验收实例 instance_id")
 	}
 	if e := w.runtimeOwner(); e != nil {
 		return nil, e
@@ -164,7 +148,7 @@ func (w *workspace) batchVersion(in *startBatch) (*version, error) {
 	if in.Profile == "" {
 		in.Profile = r.Profile
 	}
-	return &r.Run.Code, nil
+	return r.Run, nil
 }
 
 func (w *workspace) checkBatchRuntime(b *batch) (Object, error) {
@@ -200,11 +184,7 @@ func (w *workspace) checkBatchRuntime(b *batch) (Object, error) {
 		"login_required": slices.ContainsFunc(r.Run.Claims, loginUse)}, nil
 }
 
-func (w *workspace) latestInputs(b batch, t task, x inputTask) bool {
-	if b.Instance == "" {
-		current, e := w.snapshotTask(t)
-		return e == nil && fingerprint(current) == fingerprint(x.Repos)
-	}
+func (w *workspace) latestInputs(b batch) bool {
 	live, e := w.instances()
 	if e != nil {
 		return false

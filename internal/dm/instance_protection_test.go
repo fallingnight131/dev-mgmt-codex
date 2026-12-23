@@ -56,8 +56,7 @@ func TestInstanceCheckoutInterruption(t *testing.T) {
 	wantError(t, w.installInstance(run, nil), "")
 	write(t, g, bytes)
 	must(t, w.verifyInstance(run))
-	_, e := w.refresh(refreshArgs{Version: run.Code.ID})
-	wantError(t, e, "saved")
+	s.fail("ops", "preview refresh", Object{"version": run.Code.ID})
 	must(t, os.Rename(s.file("repos/web"), s.file("repos/moved")))
 	wantError(t, w.installInstance(run, nil), "")
 	wantError(t, w.retainPreview(run.Code), "")
@@ -102,7 +101,6 @@ func TestInstanceInvalidRecords(t *testing.T) {
 	d := w.newDeployment(sc)
 	app := holdArgs{Instance: "a", Confirm: true, Reason: "review"}
 	b := batch{Instance: "a", Version: r.Code}
-	topic := s.task("1")
 	t.Run("damaged index", func(t *testing.T) {
 		corruptRecord(t, w, instancesFile)
 		_, e := resolveOperations(w, plan)
@@ -123,12 +121,12 @@ func TestInstanceInvalidRecords(t *testing.T) {
 		wantError(t, e, "")
 		_, e = w.checkBatchRuntime(&b)
 		wantError(t, e, "")
-		if w.latestInputs(b, topic, inputTask{}) {
+		if w.latestInputs(b) {
 			t.Fatal("trusted corrupt index")
 		}
 		_, e = watchPreview(w, watchArgs{Once: true})
 		wantError(t, e, "")
-		_, e = w.selectVersion(opsPlanArgs{}, opsSpec{}, &scope{})
+		_, e = w.selectVersion(opsPlanArgs{Stop: true}, opsSpec{}, &scope{})
 		wantError(t, e, "")
 	})
 	t.Run("damaged queue", func(t *testing.T) {
@@ -158,7 +156,7 @@ func TestInstanceInvalidRecords(t *testing.T) {
 	wantError(t, e, "固定")
 	_, e = w.checkBatchRuntime(&b)
 	wantError(t, e, "变动")
-	if w.latestInputs(b, topic, inputTask{}) {
+	if w.latestInputs(b) {
 		t.Fatal("missing instance")
 	}
 	_, _, _, e = w.prepareInstance(a, true, false, instances{}, "")

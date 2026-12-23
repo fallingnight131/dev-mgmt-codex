@@ -2,183 +2,134 @@ package dm
 
 import (
 	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
 )
 
-func TestPreviewSelectionProtection(t *testing.T) {
-	s, w, _ := disputeFixture(t)
-	cfg := selection{Tasks: []entry{{ID: "a", Enabled: true}, {ID: "b", Enabled: true}, {ID: "free", Enabled: true}}}
-	must(t, w.save(selectionFile, cfg))
-	next := selectArgs{Tasks: []string{"a", "b"}, Confirm: true}
-	_, e := selectPreview(s.workspace("ops"), next)
-	wantError(t, e, "职责")
-	for _, bad := range []selectArgs{{}, {Confirm: true}, {Tasks: []string{"a", "a"}, Confirm: true}} {
-		_, e = selectPreview(w, bad)
-		wantError(t, e, "")
+func legacySettings(s sandbox) string {
+	s.t.Helper()
+	file := s.file(meta + "/workspace.yaml")
+	legacy := strings.NewReplacer("preview:\n", "preview:\n  auto_include_new_tasks: true\n  auto_refresh: true\n", "environment: instance", "environment: preview", "git:\n", "git:\n  personal_branch: local/{alias}\n")
+	v := legacy.Replace(content(s.t, file))
+	write(s.t, file, v)
+	return v
+}
+
+func TestNoAutoSelection(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web")
+	old := legacySettings(s)
+	legacy := s.file(meta + "/operations/preview.yaml")
+	write(t, legacy, "tasks: [invalid\n")
+	s.create("1", "web")
+	write(t, filepath.Join(s.tree("1", "web"), "main.txt"), "changed")
+	for _, cmd := range []string{"preview select", "preview refresh"} {
+		s.fail("ops", cmd, nil)
 	}
-	brokenRecord(t, w, selectionFile, func() error { _, e := selectPreview(w, next); return e })
-	brokenRecord(t, w, "tasks/a/task.yaml", func() error { _, e := selectPreview(w, next); return e })
-	a := s.task("a")
-	a.State = "closing"
-	must(t, a.save(w))
-	_, e = selectPreview(w, next)
-	wantError(t, e, "无法参与")
-	a.State = "developing"
-	a.Depends = []string{"absent"}
-	must(t, a.save(w))
-	_, e = selectPreview(w, next)
-	wantError(t, e, "")
-	a.Depends = []string{"b"}
-	must(t, a.save(w))
-	_, e = selectPreview(w, selectArgs{Tasks: []string{"a"}, Confirm: true})
-	wantError(t, e, "依赖")
-	_, e = selectPreview(rejectRecord(t, w, selectionFile, 1), next)
-	wantError(t, e, errInterrupted.Error())
-	orig, e := w.selected()
-	must(t, e)
-	if !slices.Equal(orig.Tasks, cfg.Tasks) {
-		t.Fatal("invalid selection replaced existing choices")
+	if got := s.ok("ops", "preview watch", Object{"once": true}); got["status"] != "idle" {
+		t.Fatal(got)
 	}
-	_, e = selectPreview(w, next)
-	must(t, e)
-	_, e = refreshPreview(s.workspace("unknown"), refreshArgs{})
-	wantError(t, e, "职责")
-	_, e = refreshPreview(w, refreshArgs{Tasks: []string{}})
-	wantError(t, e, "OPERATIONS_REQUIRED")
-	_, e = refreshPreview(s.workspace("ops"), refreshArgs{Tasks: []string{}})
-	wantError(t, e, "REQUIRES_CONFIRMATION")
-	for _, p := range []string{previewFile, acceptanceFile, identityFile, "repositories.yaml", selectionFile, "state/conflicts/case-bad.yaml", endpointsFile} {
-		brokenRecord(t, w, p, func() error { _, e := w.refresh(refreshArgs{Tasks: []string{}}); return e })
+	s.ok("lead", "status", nil)
+	if exists(s.file("worktrees/preview")) || exists(s.file(meta+"/"+previewFile)) || exists(s.file("worktrees/integration/release")) || content(t, legacy) != "tasks: [invalid\n" || content(t, s.file(meta+"/workspace.yaml")) != old {
+		t.Fatal("legacy aggregation ran")
 	}
-	for id, r := range map[string]repository{"../id": {Path: "missing"}, "valid": {Path: "missing"}} {
-		must(t, w.save("repositories.yaml", catalog{Repos: map[string]repository{id: r}}))
-		_, e = w.refresh(refreshArgs{})
-		wantError(t, e, "")
+	s.files("web", "1")
+	s.create("2", "web")
+	write(t, filepath.Join(s.tree("2", "web"), "new.txt"), "unrelated")
+	applyTargets(s, "update", runTarget{ID: "release"})
+	if exists(s.preview("web", "new.txt")) || content(t, legacy) != "tasks: [invalid\n" {
+		t.Fatal("enrolled unrelated worktree")
 	}
 }
 
 func TestPreviewDependencyPropagation(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
-	useLegacySelection(s)
-	s.create("1", "web")
-	s.create("2", "web")
-	w := s.workspace("ops")
-	bad := *w
-	bad.Config.Git.Template = "main"
-	_, e := bad.refresh(refreshArgs{})
-	wantError(t, e, "个人主干")
 	for _, id := range []string{"1", "2"} {
-		write(t, filepath.Join(s.tree(id, "web"), id+".txt"), id)
+		s.create(id, "web")
 	}
-	a, b := s.task("1"), s.task("2")
-	b.Depends = []string{"1"}
-	must(t, b.save(w))
-	blocked := map[string]string{}
-	c, e := w.inputs(refreshArgs{}, blocked)
+	w := s.workspace("ops")
+	v, e := w.task("2")
 	must(t, e)
-	if len(c.Tasks) != 2 || len(blocked) != 0 {
-		t.Fatal("missing ready prerequisites", blocked)
-	}
-	_, e = w.inputs(refreshArgs{Tasks: []string{"1", "1"}}, map[string]string{})
-	wantError(t, e, "重复")
-	a.State = "paused"
-	must(t, a.save(w))
-	c, e = w.inputs(refreshArgs{}, blocked)
+	v.Depends = []string{"1"}
+	must(t, w.save("tasks/2/task.yaml", v))
+	need := map[string]bool{"web": true}
+	_, _, e = w.expandInputs(instanceTarget("release", "2").Source, need)
+	wantError(t, e, "依赖")
+	_, ids, e := w.expandInputs(instanceTarget("release", "2", "1").Source, need)
 	must(t, e)
-	if len(c.Tasks) != 0 || blocked["1"] != "paused" || blocked["2"] != "等待依赖 1" {
-		t.Fatal("included blocked dependency", blocked)
+	if strings.Join(ids, "/") != "1/2" {
+		t.Fatal(ids)
 	}
-	b.Depends = []string{"absent"}
-	must(t, b.save(w))
-	_, e = w.inputs(refreshArgs{}, map[string]string{})
-	wantError(t, e, "")
-	b.Depends = nil
-	b.Repos["web"].Base = "release"
-	must(t, b.save(w))
-	blocked = map[string]string{}
-	c, e = w.inputs(refreshArgs{}, blocked)
-	must(t, e)
-	if len(c.Tasks) != 0 || blocked["2"] != "需要基线 release" {
-		t.Fatal("mixed baselines", blocked)
-	}
+	v.Depends = []string{"2"}
+	must(t, w.save("tasks/2/task.yaml", v))
+	_, _, e = w.expandInputs(instanceTarget("release", "2").Source, need)
+	wantError(t, e, "环")
 }
 
 func TestPreviewPreparationFailures(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
+	s.create("1", "web")
+	s.create("2", "web")
+	write(t, filepath.Join(s.tree("1", "web"), "main.txt"), "1")
+	write(t, filepath.Join(s.tree("2", "web"), "main.txt"), "2")
 	w := s.workspace("ops")
-	c, e := w.inputs(refreshArgs{}, map[string]string{})
-	must(t, e)
-	base := c.Bases["web"].SHA
-	c.Tasks = []inputTask{{ID: "1", Repos: map[string]snapshot{"web": {Commit: base}}}}
-	v, _, e := w.compose(c)
-	must(t, e)
-	prior := "state/previews/" + v.ID + ".yaml"
-	brokenRecord(t, w, prior, func() error { _, _, e := w.compose(c); return e })
-	brokenRecord(t, w, identityFile, func() error { _, _, e := w.compose(c); return e })
-	v.Heads = nil
-	must(t, w.save(prior, v))
-	_, _, e = w.compose(c)
-	wantError(t, e, "不匹配")
-	_, _, e = w.compose(composition{Bases: map[string]target{"missing": {SHA: base}}})
-	wantError(t, e, "未登记")
-	changeCommit(t, s.file("repos/web"), "main.txt", "delta")
-	sha := gitTest(t, s.file("repos/web"), "rev-parse", "HEAD")
-	c.Tasks[0].Repos["web"] = snapshot{Commit: sha}
-	for _, cmd := range [][]string{{"rev-parse", "--quiet", "--verify", "--end-of-options", "refs/dev-mgmt/empty-base^{commit}"}, {"merge-tree"}, {"commit-tree"}} {
-		_, _, e = rejectGit(t, w, 1, cmd...).compose(c)
-		wantError(t, e, errInterrupted.Error())
-	}
-	for _, broken := range []*workspace{rejectGit(t, w, 1, "update-ref"), rejectRecord(t, w, "state/previews/", 1)} {
-		_, e = broken.refresh(refreshArgs{Prepare: true})
-		wantError(t, e, errInterrupted.Error())
-	}
-	if exists(s.file(meta + "/" + previewFile)) {
-		t.Fatal("published an incomplete candidate")
-	}
-	_, e = rejectRecord(t, w, "state/preview-transition.yaml", 1).refresh(refreshArgs{})
-	wantError(t, e, errInterrupted.Error())
-	if got := gitTest(t, s.file("repos/web"), "rev-parse", "HEAD"); got != sha {
-		t.Fatal("changed original repository")
+	target := instanceTarget("release", "1", "2")
+	target.FilesOnly = []string{"web"}
+	plan := func(w *workspace) error { _, e := w.planInstances(opsPlanArgs{Targets: []runTarget{target}}); return e }
+	wantError(t, plan(rejectGit(t, w, 1, "merge-tree")), "")
+	wantError(t, plan(w), "组合冲突")
+	target.Source.Items = target.Source.Items[:1]
+	wantError(t, plan(rejectRecord(t, w, "state/previews/", 1)), errInterrupted.Error())
+	if exists(s.preview("web", "main.txt")) || exists(s.file(meta+"/"+instancesFile)) {
+		t.Fatal("failed preview was published")
 	}
 }
 
-func TestPreviewConflictDependencies(t *testing.T) {
+func TestFilePreviewInterruption(t *testing.T) {
 	s := lab(t)
 	setupRepos(s, "web")
-	useLegacySelection(s)
-	w := s.workspace("ops")
 	s.create("1", "web")
-	s.create("2", "web")
-	write(t, filepath.Join(s.tree("1", "web"), "main.txt"), "one")
-	write(t, filepath.Join(s.tree("2", "web"), "main.txt"), "two")
-	_, e := rejectRecord(t, w, "state/conflicts/", 1).refresh(refreshArgs{})
-	wantError(t, e, errInterrupted.Error())
-	_, e = rejectGit(t, w, 1, "merge-tree").refresh(refreshArgs{})
-	wantError(t, e, errInterrupted.Error())
-	old, e := w.refresh(refreshArgs{Tasks: []string{"1"}})
+	old := s.files("web", "1")
+	w := s.workspace("ops")
+	write(t, filepath.Join(s.tree("1", "web"), "main.txt"), "new")
+	p := s.ok("ops", "ops plan", Object{"action": "update", "targets": []runTarget{{ID: "release"}}})
+	s.interrupt("ops", "ops apply", Object{"id": p["id"]}, instancesFile, 1)
+	d := loadPlan(t, w, loadPlan(t, w, p["id"].(string)).Results["release"])
+	m, e := w.instances()
 	must(t, e)
-	if old.Current == nil {
-		t.Fatal("missing prior preview")
+	if m["release"].Version != old.ID || content(t, s.preview("web", "main.txt")) != "new" {
+		t.Fatal("missing abrupt exit")
 	}
-	x, e := w.refresh(refreshArgs{})
+	write(t, s.preview("web", "main.txt"), "manual")
+	in := instanceRecoveryArgs{ID: d.ID, Confirm: true}
+	_, e = recoverInstances(w, in)
+	wantError(t, e, "PREVIEW_MODIFIED")
+	if content(t, s.preview("web", "main.txt")) != "manual" {
+		t.Fatal("overwrote user edit")
+	}
+	write(t, s.preview("web", "main.txt"), "new")
+	_, e = recoverInstances(w, in)
 	must(t, e)
-	if x.Status != "fallback" || len(x.Conflicts) != 1 || x.Current.ID != old.Current.ID || content(t, s.preview("web", "main.txt")) != "one" {
-		t.Fatal("failed to preserve running preview")
-	}
-	c := composition{Tasks: []inputTask{{ID: "child", Depends: []string{"1"}}, {ID: "1", Depends: []string{"2"}}, {ID: "2"}}}
-	failed := collision{Repo: "web", Task: "2"}
-	blocked := map[string]string{}
-	retry, changed, e := w.retryComposition(c, &failed, nil, blocked)
+	m, e = w.instances()
 	must(t, e)
-	if !changed || len(retry.Tasks) != 0 || len(blocked) != 3 {
-		t.Fatal("dependent tasks escaped fallback")
+	if m["release"].Version != d.Scope.Version || m["release"].Previous != old.ID {
+		t.Fatal("lost recovery receipt")
 	}
-	running := &version{Input: c}
-	c.Tasks[1].Repos = map[string]snapshot{"web": {Commit: "missing"}}
-	_, _, e = w.retryComposition(c, &failed, running, map[string]string{})
-	wantError(t, e, "diff")
-	brokenRecord(t, w, "repositories.yaml", func() error { _, _, e := w.retryComposition(c, &failed, running, map[string]string{}); return e })
+}
+func TestFilePreviewScope(t *testing.T) {
+	spec := opsSpec{}
+	for _, target := range []runTarget{
+		{FilesOnly: []string{"a"}, Watch: true, Fixed: true},
+		{FilesOnly: []string{"a"}, Services: []string{"web"}, Fixed: true},
+		{FilesOnly: []string{"a", "a"}, Fixed: true},
+		{FilesOnly: []string{"../escape"}, Fixed: true},
+	} {
+		_, e := spec.inputsFor(target)
+		wantError(t, e, "")
+	}
+	spec.Order = []string{"web"}
+	_, e := spec.inputsFor(runTarget{FilesOnly: []string{"a"}, Fixed: true})
+	wantError(t, e, "files_only")
 }

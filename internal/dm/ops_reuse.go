@@ -12,6 +12,9 @@ import (
 // without copying scripts, connection values or credentials into the receipt.
 func (s opsSpec) parts() map[string]string {
 	p := map[string]string{"connections": s.Connections}
+	if s.Database != "" || s.Mode != "" {
+		p["mode_database"] = fingerprint([]string{s.Mode, s.Database})
+	}
 	for file, h := range s.Scripts {
 		p["script/"+file] = h
 	}
@@ -161,7 +164,7 @@ func validateStructure(s service) error {
 func (w *workspace) structure(s opsSpec, run *instanceRun) (map[string]string, error) {
 	out := map[string]string{}
 	for _, id := range keys(run.Directories) {
-		files := []string{"Cargo.toml", "Dockerfile", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml", "go.mod", "go.work", "package.json", "pnpm-workspace.yaml", "pyproject.toml"}
+		files := []string{"Cargo.toml", "justfile", "Justfile", "Dockerfile", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml", "go.mod", "go.work", "package.json", "pnpm-workspace.yaml", "pyproject.toml"}
 		for _, n := range s.Order {
 			files = append(files, s.Services[n].Structure[id]...)
 		}

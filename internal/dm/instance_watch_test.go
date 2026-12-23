@@ -18,15 +18,12 @@ func TestInstanceSubscriptionChanges(t *testing.T) {
 	if once.(watcherState).Status != "idle" || exists(s.file(meta+"/"+previewFile)) {
 		t.Fatal("unsolicited preview")
 	}
-	brokenRecord(t, w, selectionFile, func() error { _, e := watchPreview(w, watchArgs{Once: true}); return e })
-	t.Run("missing selection", func(t *testing.T) {
-		path := s.file(meta + "/" + selectionFile)
-		data := content(t, path)
-		defer write(t, path, data)
-		must(t, w.save(selectionFile, selection{Tasks: []entry{{ID: "missing", Enabled: true}}}))
-		_, e := w.watchSources(nil)
-		wantError(t, e, "")
-	})
+	write(t, s.file(meta+"/operations/preview.yaml"), "tasks: [{id: missing, enabled: true}]")
+	dirs, e := w.watchSources(nil)
+	must(t, e)
+	if len(dirs) != 1 {
+		t.Fatal("read legacy list")
+	}
 	applyTargets(s, "start", a)
 	live, e := w.instances()
 	must(t, e)
@@ -179,7 +176,7 @@ func TestInstanceReadOnlyResolution(t *testing.T) {
 	v := live["one"].Version
 	_, e = w.savedSource(runSource{Kind: "saved", Version: v}, map[string]bool{"missing": true})
 	wantError(t, e, "缺少")
-	_, e = w.selectVersion(opsPlanArgs{}, opsSpec{}, &scope{})
+	_, e = w.selectVersion(opsPlanArgs{Stop: true}, opsSpec{}, &scope{})
 	wantError(t, e, "独立实例")
 	live["one"].Run.Claims = nil
 	_, _, _, e = w.prepareInstance(one, false, false, live, "")

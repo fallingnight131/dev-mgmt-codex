@@ -267,24 +267,9 @@ func (w *workspace) filterDisputes(c *composition, blocked map[string]string) er
 		if len(involved) < 2 {
 			continue
 		}
-		s, e := w.preview()
-		if e != nil {
-			return e
+		for id := range involved {
+			blocked[id] = "待协调 " + x.ID
 		}
-		filtered := []inputTask{}
-		for _, t := range c.Tasks {
-			if !involved[t.ID] {
-				filtered = append(filtered, t)
-				continue
-			}
-			blocked[t.ID] = "待协调 " + x.ID
-			if s.Current != nil {
-				if prior, ok := s.Current.Input.find(t.ID); ok {
-					filtered = append(filtered, prior)
-				}
-			}
-		}
-		c.Tasks = filtered
 	}
 	return nil
 }

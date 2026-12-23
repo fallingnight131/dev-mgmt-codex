@@ -20,6 +20,7 @@ type runtimeStatus struct {
 	Services  map[string]serviceStatus `json:"services"`
 }
 type serviceStatus struct {
+	Runtime  string `json:"runtime,omitempty" yaml:"runtime,omitempty"`
 	Resource string `json:"resource"`
 	Managed  bool   `json:"managed"`
 	State    string `json:"state"`

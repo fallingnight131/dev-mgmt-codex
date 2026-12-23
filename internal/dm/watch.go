@@ -87,7 +87,7 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 		if e = w.runningWatchOwner(); e != nil {
 			return e
 		}
-		if !w.Config.Preview.Refresh || !w.Config.Preview.Watch {
+		if !w.Config.Preview.Watch {
 			state.Status = "disabled"
 			return nil
 		}
@@ -147,22 +147,10 @@ func watchPreview(w *workspace, a watchArgs) (any, error) {
 				_ = watcher.Remove(p)
 			}
 		}
-		if len(live) > 0 {
-			if full {
-				clear(dirty)
-			}
-			return w.watchInstances(live, &state, dirty)
+		if full {
+			clear(dirty)
 		}
-		if len(dirs) == 1 && !w.Config.Preview.Include {
-			state.Status = "idle"
-			return nil
-		}
-		s, e := w.refresh(refreshArgs{})
-		state.Status = s.Status
-		if e == nil && s.Status == "prepared" {
-			e = w.autoUpdate()
-		}
-		return e
+		return w.watchInstances(live, &state, dirty)
 	}
 	for {
 		select {

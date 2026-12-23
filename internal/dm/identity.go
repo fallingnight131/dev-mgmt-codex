@@ -24,7 +24,7 @@ type binding struct {
 type bindings struct {
 	Default string             `json:"default_identity" yaml:"default_identity"`
 	Repos   map[string]binding `json:"repositories" yaml:"repositories"`
-	Alias   string             `json:"personal_branch_alias" yaml:"personal_branch_alias"`
+	Alias   string             `json:"personal_branch_alias,omitempty" yaml:"personal_branch_alias,omitempty"`
 }
 
 func (i identity) check() error {
@@ -177,7 +177,7 @@ func useIdentity(w *workspace, a usePerson) (any, error) {
 	if err := w.require("primary"); err != nil {
 		return nil, err
 	}
-	i, err := lookup(a.ID)
+	_, err := lookup(a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -204,10 +204,7 @@ func useIdentity(w *workspace, a usePerson) (any, error) {
 			}
 			b.Alias = a.Alias
 		}
-		if b.Alias == "" {
-			b.Alias, _, _ = strings.Cut(i.Email, "@")
-		}
-		if err = valid(b.Alias); err != nil {
+		if err = valid(b.Alias); b.Alias != "" && err != nil {
 			return nil, fmt.Errorf("请显式提供有效 alias: %w", err)
 		}
 	}
@@ -226,10 +223,15 @@ func (w *workspace) person(repo, oneTime string) (identity, error) {
 	}
 	return lookup(b.Default)
 }
-func (w *workspace) personalBranch() (string, error) {
+
+// An optional pre-0.8 binding protects a custom branch. New identities do not need an alias.
+func (w *workspace) legacyBranch() (string, error) {
 	var b bindings
 	if err := w.read(identityFile, &b); err != nil {
 		return "", err
+	}
+	if b.Alias == "" {
+		return "", nil
 	}
 	if err := valid(b.Alias); err != nil {
 		return "", errors.New("请先选择个人主干别名")

@@ -17,6 +17,7 @@ import (
 )
 
 type probe struct {
+	Runtime  string `json:"runtime,omitempty" yaml:"runtime,omitempty"`
 	State    string `json:"state"`
 	Revision string `json:"revision"`
 	Resource string `json:"resource"`
@@ -50,6 +51,10 @@ func (s opsSpec) dependencies(id string) map[string]serviceEndpoint {
 }
 
 type hookInput struct {
+	Mode     string `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Database string `json:"database,omitempty" yaml:"database,omitempty"`
+
+	Runtime      string                     `json:"runtime,omitempty"`
 	Dependencies map[string]serviceEndpoint `json:"dependencies,omitempty"`
 	Instance     string                     `json:"instance_id,omitempty"`
 	Directories  map[string]string          `json:"directories,omitempty"`
@@ -87,6 +92,7 @@ func (b *bounded) Write(p []byte) (int, error) {
 // of user arguments, no display or persistence of hook stdout/stderr.
 func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 	input.Profile = spec.Profile
+	input.Mode, input.Database = spec.Mode, spec.Database
 	service := spec.Services[input.Service]
 	binding := spec.Placements[input.Service]
 	timeout := service.Timeout
@@ -96,6 +102,7 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 	var argv []string
 	if input.Service != "" {
 		input.Host = binding.Host
+		input.Runtime = binding.Runtime
 		input.Port = binding.Port
 		input.Connection = binding.Connection
 		if r := spec.Run; r != nil {
@@ -259,6 +266,9 @@ func (w *workspace) probe(spec opsSpec, id string) (probe, error) {
 		return probe{}, e
 	}
 	actual := reply.probe
+	if mode := spec.Placements[id].Runtime; mode != "" && mode != "existing" && actual.State != "absent" && actual.Runtime != mode {
+		return probe{}, fmt.Errorf("RUNTIME_MISMATCH 服务 %s 实测运行方式与 %s 不符，请保留现场并确认", id, mode)
+	}
 	if r := spec.Run; r != nil {
 		b := spec.Placements[id]
 		if b.Port != reply.Port || !maps.Equal(spec.dependencies(id), reply.Dependencies) {

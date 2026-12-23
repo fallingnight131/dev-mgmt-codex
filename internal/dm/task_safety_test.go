@@ -53,8 +53,6 @@ func TestTaskIntentValidation(t *testing.T) {
 	must(t, w.save("tasks/2/task.yaml", invalid))
 	_, e = w.tasks()
 	wantError(t, e, "损坏")
-	must(t, w.save(selectionFile, selection{Tasks: []entry{{ID: "1"}, {ID: "1"}}}))
-	wantError(t, w.enroll(s.task("1"), true), "重复")
 	base := s.file(meta + "/tasks")
 	occupied := filepath.Join(base, "4", "requirements.md")
 	must(t, os.MkdirAll(occupied, 0700))
@@ -94,8 +92,8 @@ func TestBranchPreparationBoundaries(t *testing.T) {
 	item := task{ID: "1"}
 	valid := repoRequest{Owner: "writer", Branch: "feat/work"}
 	repo := s.file("repos/web")
-	personal, e := w.personalBranch()
-	must(t, e)
+	personal := "local/test"
+	var e error
 	for _, id := range []string{"../bad", "unknown"} {
 		_, e = w.prepareRepo(item, id, valid, false)
 		wantError(t, e, "")

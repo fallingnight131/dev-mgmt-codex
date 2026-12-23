@@ -101,7 +101,7 @@
 
 ## 暂停与恢复
 
-暂停通常保留全部资源。用户还要求归档会话时，用[结束与恢复](tasks.md#结束与恢复)中的 `park` 模式。若用户只要求释放某个暂停任务的目录，先核对该任务没有运行实例、未到期计划、未恢复部署、验收或旧预览占用，再用 `task park` 输入 id、repo、最新 revision 查看计划。取得授权并确认解除挂接后，按计划补齐 head、idle、detached 和 confirm。程序保留分支并核实目录清洁。重新启用时用 `task resume` 输入 id、repo、当前 revision 和 confirm 校验并恢复原检出。核对写入权，重新挂接后将状态改为 developing。
+暂停通常保留全部资源。用户还要求归档会话时，用[结束与恢复](tasks.md#结束与恢复)中的 `park` 模式。若用户只要求释放某个暂停任务的目录，先核对该任务没有运行实例、未到期计划、未恢复部署、验收或仍在运行的旧服务占用，再用 `task park` 输入 id、repo、最新 revision 查看计划。取得授权并确认解除挂接后，按计划补齐 head、idle、detached 和 confirm。程序保留分支并核实目录清洁。重新启用时用 `task resume` 输入 id、repo、当前 revision 和 confirm 校验并恢复原检出。核对写入权，重新挂接后将状态改为 developing。
 
 释放目录后若命令中断，重新读取 `task park` 计划。出现 `removed: true` 时，对照原任务修订、分支、提交及解除挂接回执，在原授权范围内补记状态。不能只根据目录消失来判断任务已经结束。
 

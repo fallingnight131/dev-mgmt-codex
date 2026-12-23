@@ -72,7 +72,7 @@ func TestRotationInvalidRecords(t *testing.T) {
 	}
 	assertField(t, s.ok("lead", "rotation check", nil)["usage"].(Object), "turns", float64(0))
 	s.fail("successor", "rotation archive", mapsWith(archiveInput(r, "plan"), "confirm", false))
-	for _, name := range []string{acceptanceFile, previewFile, "state/conflicts/case-corrupt.yaml", "state/operations/deployments", "local/experiments", "state/operations/deployments/ops.yaml", memoryFile,
+	for _, name := range []string{acceptanceFile, instancesFile, "state/conflicts/case-corrupt.yaml", "state/operations/deployments", "local/experiments", "state/operations/deployments/ops.yaml", memoryFile,
 		"local/experiments/demo/web.yaml", "tasks/broken/task.yaml"} {
 		corrupt(name, func() {
 			_, e := w.rotationScene(session{ID: "ops", Role: "operations"})

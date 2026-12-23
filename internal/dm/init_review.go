@@ -97,6 +97,8 @@ func planInit(w *workspace, a initArgs) (any, error) {
 	inventory["mode_question"] = Object{"subject": "请选择初始化模式", "options": initModes, "recommended": recommendation,
 		"labels": Object{freshMode: "全新初始化，创建标准目录", organizeMode: "整理式初始化，将根仓库迁入 repos 并整理确认项", inPlaceMode: "原位接入，保留现有规范和目录"}}
 	inventory["session_questions"] = desktopQuestions()
+	roots := append([]string{"."}, keys(inventory["repositories"].(map[string]Object))...)
+	inventory["runtime_evidence"] = w.runtimeEvidence(roots, a.Containers)
 	var current journal
 	if err = optional(w.read(journalFile, &current)); err != nil {
 		return nil, err
@@ -312,6 +314,7 @@ func (w *workspace) reviewInit(a initArgs) (initReview, error) {
 		return p, nil // No executable plan until the actual root checkout is registered.
 	}
 	a.Plan, a.Answers, a.Confirm = "", nil, false
+	a.Containers = false // A read-only inventory never authorizes any runtime change.
 	p.Plan = fingerprint(Object{"root": w.Root, "request": a, "baseline": baseline, "branches": p.Branches, "questions": p.Questions, "relocation": p.Root, "updates": p.Updates})
 	return p, nil
 }

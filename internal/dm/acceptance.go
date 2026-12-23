@@ -91,17 +91,15 @@ func requestAcceptance(w *workspace, r request) (any, error) {
 	if r.ID == "" {
 		r.ID = "req-" + token()[:12]
 	}
-	if r.Instance != "" {
-		if !validInstanceID(r.Instance) {
-			return nil, errors.New("请使用有效实例标识")
-		}
-		m, err := w.instances()
-		if err != nil {
-			return nil, err
-		}
-		if r.Profile == "" {
-			r.Profile = m[r.Instance].Profile
-		}
+	if !validInstanceID(r.Instance) {
+		return nil, errors.New("请指定有效验收实例标识 instance_id，无服务项目可使用 files_only")
+	}
+	m, err := w.instances()
+	if err != nil {
+		return nil, err
+	}
+	if r.Profile == "" {
+		r.Profile = m[r.Instance].Profile
 	}
 	if r.Profile == "" {
 		r.Profile = w.Config.Operations.Default
@@ -120,7 +118,7 @@ func requestAcceptance(w *workspace, r request) (any, error) {
 		if e = w.read("state/previews/"+r.Version+".yaml", &v); e != nil {
 			return nil, e
 		}
-		if v.ID != r.Version || v.Input.Branch == "instance-live" || r.Instance == "" && instanceVersion(v) {
+		if v.ID != r.Version || v.Input.Branch == "instance-live" {
 			return nil, errors.New("请明确固定版本及对应验收实例")
 		}
 		if ok, err := w.retained(v); err != nil || !ok {
@@ -172,13 +170,11 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if len(a.Queue) == 0 {
 		return nil, errors.New("没有待验收任务")
 	}
-	v, e := w.batchVersion(&in)
+	instance, e := w.batchVersion(&in)
 	if e != nil {
 		return nil, e
 	}
-	if in.Profile == "" {
-		in.Profile = w.Config.Operations.Default
-	}
+	v := &instance.Code
 	if e = valid(in.Profile); e != nil {
 		return nil, e
 	}
@@ -190,44 +186,35 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	var instance *instanceRun
-	if b.Instance != "" {
-		entries, err := w.instances()
-		if err != nil {
-			return nil, err
-		}
-		instance = entries[b.Instance].Run
-	}
 	// A fixed combination only needs one source check per batch, even for
-	// many requests. Legacy previews still compare each task separately.
+	// many requests. Older queued requests must be selected explicitly.
 	var latest *bool
 	exclusive := false
 	pending := []queued{}
 	for _, q := range a.Queue {
 		r := q.Request
 		q.Reason = ""
-		x, present := v.Input.find(r.Task)
+		_, present := v.Input.find(r.Task)
 		_, duplicate := b.Tasks[r.Task]
 		switch {
 		case len(in.Requests) > 0 && !slices.Contains(in.Requests, r.ID):
 			q.Reason = "等待后续组批"
 		case duplicate || exclusive || r.Exclusive && len(b.Tasks) > 0:
 			q.Reason = "按要求单独验收"
-		case r.Instance != in.Instance:
+		case r.Instance != in.Instance && !(r.Instance == "" && slices.Contains(in.Requests, r.ID)):
 			q.Reason = "等待指定运行实例 " + r.Instance
 		case r.Profile != in.Profile:
 			q.Reason = "等待运行配置 " + r.Profile
 		case r.Version != "" && v.ID != r.Version:
 			q.Reason = "等待预览 " + r.Version
-		case !present || instance != nil && !runsTask(instance, r.Task):
+		case !present || !runsTask(instance, r.Task):
 			q.Reason = "运行组合未包含任务"
 		case r.Version == "":
-			t, err := w.task(r.Task)
-			if err != nil {
+			if _, err := w.task(r.Task); err != nil {
 				return nil, err
 			}
-			if latest == nil || instance == nil {
-				current := w.latestInputs(b, t, x)
+			if latest == nil {
+				current := w.latestInputs(b)
 				latest = &current
 			}
 			if !*latest {
@@ -270,12 +257,10 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if instance != nil {
-		if _, e = limitServices(&spec, instance.Target.Services); e != nil {
-			return nil, e
-		}
-		spec.Run = instance
+	if _, e = spec.inputsFor(instance.Target); e != nil {
+		return nil, e
 	}
+	spec.Run = instance
 	b.SpecHash = spec.Hash
 	for _, id := range spec.Order {
 		host := spec.Placements[id].Host
@@ -390,7 +375,7 @@ func resultAcceptance(w *workspace, in resultArgs) (any, error) {
 		}
 		runtime, err := w.checkBatchRuntime(b)
 		if err != nil || fingerprint(runtime) != fingerprint(b.Runtime) {
-			return nil, errors.New("实测运行版本或环境已变化，需复验")
+			return nil, errors.Join(errors.New("实测运行版本或环境已变化，需复验"), err)
 		}
 		if q.Request.Output && len(in.Artifacts) == 0 {
 			return nil, errors.New("缺少必要的成果")
@@ -520,13 +505,6 @@ func finishAcceptance(w *workspace, in finishArgs) (any, error) {
 	if b.Instance != "" {
 		if next, err := w.nextAcceptance(a); err == nil {
 			result["queue"] = next
-		}
-	} else if w.Config.Preview.Refresh {
-		p, e := w.refresh(refreshArgs{})
-		if e != nil {
-			result["refresh_error"] = scrub([]byte(e.Error()))
-		} else {
-			result["preview"] = p
 		}
 	}
 	return result, nil

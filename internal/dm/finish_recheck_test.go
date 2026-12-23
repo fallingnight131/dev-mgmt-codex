@@ -59,7 +59,7 @@ func TestFinishGuardedHandover(t *testing.T) {
 		t.Fatal("overwritten memory")
 	}
 	must(t, os.Remove(old))
-	brokenRecord(t, w, previewFile, func() error { _, e := finishTask(w, finishTaskArgs{ID: "1"}); return e })
+	brokenRecord(t, w, instancesFile, func() error { _, e := finishTask(w, finishTaskArgs{ID: "1"}); return e })
 	ar := s.archiveInput(in)
 	var rec finishRecord
 	must(t, w.read(finishFile("1"), &rec))
@@ -68,7 +68,7 @@ func TestFinishGuardedHandover(t *testing.T) {
 	changed := before
 	changed.Rev++
 	wantError(t, w.finishMember(changed, m, rec, receipt), "中断")
-	brokenRecord(t, w, previewFile, func() error { return w.finishMember(before, m, rec, receipt) })
+	brokenRecord(t, w, instancesFile, func() error { return w.finishMember(before, m, rec, receipt) })
 	wrong := m
 	wrong.Repos = append([]retire(nil), m.Repos...)
 	wrong.Repos[0].Branch = "unexpected"

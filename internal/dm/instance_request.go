@@ -21,13 +21,14 @@ type runSource struct {
 	Version string       `json:"version,omitempty" yaml:"version,omitempty"`
 }
 type runTarget struct {
-	ID       string    `json:"instance_id,omitempty" yaml:"instance_id,omitempty"`
-	Name     string    `json:"name,omitempty" yaml:"name,omitempty"`
-	Profile  string    `json:"profile,omitempty" yaml:"profile,omitempty"`
-	Source   runSource `json:"source"`
-	Services []string  `json:"services,omitempty" yaml:"services,omitempty"`
-	Fixed    bool      `json:"fixed,omitempty" yaml:"fixed,omitempty"`
-	Watch    bool      `json:"watch,omitempty" yaml:"watch,omitempty"`
+	FilesOnly []string  `json:"files_only,omitempty" yaml:"files_only,omitempty"`
+	ID        string    `json:"instance_id,omitempty" yaml:"instance_id,omitempty"`
+	Name      string    `json:"name,omitempty" yaml:"name,omitempty"`
+	Profile   string    `json:"profile,omitempty" yaml:"profile,omitempty"`
+	Source    runSource `json:"source"`
+	Services  []string  `json:"services,omitempty" yaml:"services,omitempty"`
+	Fixed     bool      `json:"fixed,omitempty" yaml:"fixed,omitempty"`
+	Watch     bool      `json:"watch,omitempty" yaml:"watch,omitempty"`
 }
 type instanceRun struct {
 	Target      runTarget         `json:"target"`
@@ -41,10 +42,6 @@ type instanceRun struct {
 const instancesFile = "state/operations/instances.yaml"
 
 type instances map[string]runtimeStatus
-
-func instanceVersion(v version) bool {
-	return v.Input.Branch == "instance-fixed" || v.Input.Branch == "instance-live"
-}
 
 func validInstanceID(id string) bool {
 	return id != "legacy" && len(id) <= 64 && strings.ToLower(id) == id && valid(id) == nil
@@ -116,7 +113,23 @@ func (w *workspace) instances() (instances, error) {
 	return m, nil
 }
 
+var errRuntimeInUse = errors.New("运行资源占用")
+
 func (w *workspace) checkInstanceTask(taskID, repo string) error {
+	// Historic selections are inert. A live legacy endpoint still owns its version.
+	old, e := w.liveRecord(nil)
+	if e != nil {
+		return e
+	}
+	if old.Version != "" {
+		var prior version
+		if valid(old.Version) != nil || w.read("state/previews/"+old.Version+".yaml", &prior) != nil || prior.ID != old.Version {
+			return errors.New("实际运行版本异常")
+		}
+		if _, ok := prior.Input.find(taskID); ok {
+			return fmt.Errorf("%w: 运行服务仍在使用任务版本", errRuntimeInUse)
+		}
+	}
 	live, e := w.instances()
 	if e != nil {
 		return e
@@ -131,7 +144,7 @@ func (w *workspace) checkInstanceTask(taskID, repo string) error {
 	}
 	for _, id := range keys(live) {
 		if r := live[id]; r.Version != "" && uses(r.Run) {
-			return fmt.Errorf("运行实例 %s 仍依赖此任务", id)
+			return fmt.Errorf("%w: 运行实例 %s 仍依赖此任务", errRuntimeInUse, id)
 		}
 	}
 	pending, e := w.instanceOperations(true)
@@ -146,7 +159,7 @@ func (w *workspace) checkInstanceTask(taskID, repo string) error {
 		}
 		for _, u := range units {
 			if u.Run == nil || uses(u.Run) {
-				return fmt.Errorf("运行计划 %s 仍待处理", id)
+				return fmt.Errorf("%w: 运行计划 %s 仍待处理", errRuntimeInUse, id)
 			}
 		}
 	}
@@ -165,10 +178,15 @@ type runOption struct {
 	Unavailable []string          `json:"unavailable,omitempty"`
 }
 type profileChoice struct {
-	ID       string               `json:"id"`
-	Name     string               `json:"name"`
-	Aliases  []string             `json:"aliases"`
-	Mode     string               `json:"mode"`
+	RuntimeState string            `json:"runtime_state"`
+	Selected     map[string]string `json:"selected,omitempty"`
+	Missing      []string          `json:"missing,omitempty"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Aliases      []string          `json:"aliases"`
+	Mode         string            `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Database     string            `json:"database,omitempty" yaml:"database,omitempty"`
+
 	Services map[string]placement `json:"services"`
 }
 type runChoices struct {
@@ -226,6 +244,22 @@ func (w *workspace) choices() (runChoices, error) {
 			return c, e
 		}
 		p.ID = id
+		saved, err := w.bindRuntimes(id, p.Services)
+		if err != nil {
+			return c, err
+		}
+		p.Selected = saved.Services
+		p.RuntimeState = "configured"
+		if len(p.Services) == 0 {
+			p.RuntimeState = "setup_required"
+		}
+		for _, name := range keys(p.Services) {
+			b := p.Services[name]
+			if b.Source == "preview" || b.Source != "existing" && b.Runtime == "" {
+				p.Missing = append(p.Missing, name)
+				p.RuntimeState = "needs_choice"
+			}
+		}
 		c.Profiles = append(c.Profiles, p)
 	}
 	if e = safeObject(c); e != nil {
@@ -244,6 +278,11 @@ func resolveOperations(w *workspace, a opsPlanArgs) (any, error) {
 		return nil, e
 	}
 	if len(a.Targets) == 0 {
+		for _, p := range c.Profiles {
+			if p.RuntimeState != "configured" {
+				c.Questions = append(c.Questions, p.ID+" 需 ops discover 核实服务与运行方式，禁止直接调用旧脚本")
+			}
+		}
 		c.Questions = append(c.Questions, "选择单个工作树、多个实例分别运行、组合运行、全部集成或已有实例")
 	} else {
 		for _, t := range a.Targets {
@@ -272,6 +311,9 @@ func resolveOperations(w *workspace, a opsPlanArgs) (any, error) {
 		}
 		if e != nil {
 			c.State = "blocked"
+			if strings.Contains(e.Error(), "RUNTIME_CHOICE_REQUIRED") {
+				c.State = "needs_choice"
+			}
 			c.Questions = []string{e.Error()}
 		}
 	}
@@ -284,12 +326,17 @@ func (w *workspace) resolveSource(t runTarget, action string, live instances) (r
 		return reuseAdvice{}, e
 	}
 	review := w.reviewProfile(s)
-	need, e := limitServices(&s, t.Services)
+	need, e := s.inputsFor(t)
 	if e != nil {
 		return reuseAdvice{}, e
 	}
+	if action != "stop" {
+		if err := s.requireRuntimes(); err != nil {
+			return reuseAdvice{}, err
+		}
+	}
 	if len(need) == 0 {
-		return reuseAdvice{}, errors.New("请为所选实例配置工作区服务")
+		return reuseAdvice{}, errors.New("SETUP_REQUIRED 没有服务，请先 ops discover 并适配脚本，禁止自行启动")
 	}
 	var structure map[string]string
 	switch {
@@ -370,6 +417,9 @@ func (w *workspace) resolveTargets(a opsPlanArgs, live instances) ([]runTarget, 
 				if !w.Config.Preview.Uncommitted {
 					t.Source.Content = "head"
 				}
+			}
+			if len(t.FilesOnly) > 0 {
+				t.Fixed = true
 			}
 			if t.ID == "" {
 				t.ID = "run-" + fingerprint(t)[:12]

@@ -16,21 +16,21 @@
 
 ## 申请、组批与释放
 
-1. `acceptance request` 可在目标实例启动前排队。指定 `instance_id`、`profile`、`requirements`、`criteria` 和 `cases`，用 `conditions` 记录所需角色、测试数据、入口和等待条件，禁止写入秘密。省略 `version` 表示开验时重新核实已选组合的最新代码。指定时只接受相应的完整固定版本 ID，历史 `saved` 来源必须指定。`exclusive:true` 要求单独组批，`requires_output:true` 要求有可读取产出，用例需要基准时列出 `baselines`。省略实例 ID 仅用于原有全局预览。
+1. `acceptance request` 可在目标实例启动前排队。指定 `instance_id`、`profile`、`requirements`、`criteria` 和 `cases`，用 `conditions` 记录所需角色、测试数据、入口和等待条件，禁止写入秘密。省略 `version` 表示开验时重新核实已选组合的最新代码。指定时只接受相应的完整固定版本 ID，历史 `saved` 来源必须指定。`exclusive:true` 要求单独组批，`requires_output:true` 要求有可读取产出，用例需要基准时列出 `baselines`。每份新请求都要给出实例 ID。没有服务时使用[固定文件副本](operations.md#仅生成文件预览)的实例 ID。
 
 ```json
 {"id":"export-check","task":"1002","instance_id":"joint","profile":"local","criteria":"评分表跨页不截断","cases":["第二页重复表头","最后一行完整"],"conditions":"脱敏样例 3，真实测试账号登录","requirements":"导出需求第 2 版","requires_output":true}
 ```
 
 2. 运维用 `acceptance next` 查 `busy`、`waiting`、`candidate` 或 `empty`，按队列顺序优先处理可执行项。`next` 是待复核候选，`waiting` 说明未满足条件。若目标服务尚未启动或输入仍为实时目录，按[预览与部署指引](operations.md)选择固定方案，必要时先与用户对齐何时交接同一入口。不要因排队自动创建、抢占或替换服务。用户想改变范围时可确认 `acceptance withdraw`，例如 `{"id":"export-check","reason":"改验指定版本","confirm":true}`，再重新申请。活动批次按结束流程处理。
-3. 运维执行 `acceptance start`，例如 `{"instance_id":"joint","requests":["export-check"],"setup":"开发版，样例 3，测试登录入口"}`。省略 `requests` 时按队列相容性组批。检查返回的 `active`、`queue` 和原因，未进入批次的请求继续等待。等待期间代码或依赖改变时，更新目标、复跑失效检查，再重新组批。明示旧版本的请求不可换成最新版。
+3. 运维执行 `acceptance start`，例如 `{"instance_id":"joint","requests":["export-check"],"setup":"开发版，样例 3，测试登录入口"}`。省略 `requests` 时按队列相容性组批。旧版无实例的排队申请只在明确传回 `instance_id` 和原请求 ID 列表时才可加入，不自动迁往新实例。检查返回的 `active`、`queue` 和原因，未进入批次的请求继续等待。等待期间代码或依赖改变时，更新目标、复跑失效检查，再重新组批。明示旧版本的请求不可换成最新版。
 4. 开发会话在实际入口按 `.dev-mgmt/acceptance/<批次>/manifest.yaml`、`criteria.md` 和 `cases.yaml` 验证。`acceptance result` 的 `outcome` 取 `passed`、`failed`、`blocked`、`interrupted`。涉及 `sso` 或 `account` 的实例通过前必须有真实登录核验及脱敏证据，设置 `login_verified:true`。这项是执行人的核验声明，程序还会复查版本、服务、入口与样本。没有真实核验时不能用模拟登录或公开页代替。记录步骤、预期、实际、缺陷及证据，复跑追加记录。要求基准时写 `comparison`。
 
 ```json
 {"batch":"batch-实际ID","task":"1002","outcome":"passed","login_verified":true,"evidence":"实际回调到 joint，测试角色符合预期。样例 3 导出共两页，第二页有表头且末行完整","artifacts":["table-run-2"]}
 ```
 
-5. 主会话协调运维核实用户已结束操作、登录回调与异步作业已停止、结论和成果已保存。用 `acceptance finish` 输入 `{"batch":"批次ID","jobs_stopped":true}`。中断时还需 `interrupt`、`confirm` 和 `reason`。释放后查返回的 `queue` 和 `acceptance next`。在原授权内核实下一项，缺少用户登录或共享覆盖授权时停在该步骤。不会自动切换其他实例，也不把联合验收当成单个分支的独立交付证明。
+5. 主会话协调运维核实用户已结束操作、登录回调与异步作业已停止、结论和成果已保存。用 `acceptance finish` 输入 `{"batch":"批次ID","jobs_stopped":true}`。中断时还需 `interrupt`、`confirm` 和 `reason`。释放后查返回的 `queue` 和 `acceptance next`。在原授权内核实下一项，缺少用户登录或共享覆盖授权时停在该步骤。释放只更新批次和队列，不刷新或切换任何版本。需要更新时由运维核实后对指定实例另作计划。联合验收不能单独证明各分支可独立交付。
 
 共享批次先在 `state/acceptance.yaml` 中登记占用。`active.phase` 为 `pinning` 或 `releasing` 时保持冻结，不追加结论。前者需核实占用、停止作业并确认中断，后者按原批次 ID 核实释放结果并继续 `acceptance finish`。失联、离线、轮换和超时不能证明占用已解除。释放脚本须识别原批次，支持同一批次重复核实，拒绝释放他人占用。
 

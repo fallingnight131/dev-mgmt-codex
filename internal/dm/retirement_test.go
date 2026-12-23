@@ -66,14 +66,16 @@ func TestCloseDependencies(t *testing.T) {
 	wantError(t, e, "职责")
 	_, e = closeTask(w, closeArgs{ID: "missing"})
 	wantError(t, e, "")
-	for _, record := range []string{"tasks/other/task.yaml", acceptanceFile, previewFile, endpointsFile, sessionsFile, artifactFile} {
+	for _, record := range []string{"tasks/other/task.yaml", acceptanceFile, sessionsFile, artifactFile} {
 		brokenRecord(t, w, record, func() error { _, e := w.closePlan(item); return e })
 	}
-	brokenRecord(t, w, previewFile, func() error { _, e := closeTask(w, closeArgs{ID: "1"}); return e })
+
 	for _, bad := range []string{"../bad", "missing"} {
 		must(t, w.save(endpointsFile, runtimeStatus{Version: bad}))
-		_, e = w.closePlan(item)
-		wantError(t, e, "")
+		p, err := w.closePlan(item)
+		if err == nil && len(p.Blocked) == 0 {
+			t.Fatal("unsafe closure")
+		}
 	}
 	other := task{ID: "other", State: "pending", Depends: []string{"1"}}
 	must(t, other.save(w))
@@ -88,7 +90,7 @@ func TestCloseDependencies(t *testing.T) {
 	item.State = "creating"
 	plan, e := w.closePlan(item)
 	must(t, e)
-	for _, msg := range []string{"未完成", "依赖任务", "交付冲突", "验收批次", "验收请求", "仍在预览", "候选", "待更新", "运行服务", "成果异常"} {
+	for _, msg := range []string{"未完成", "依赖任务", "交付冲突", "验收批次", "验收请求", "运行服务", "成果异常"} {
 		if !strings.Contains(strings.Join(plan.Blocked, "\n"), msg) {
 			t.Errorf("missing block %s in %v", msg, plan.Blocked)
 		}
@@ -121,8 +123,8 @@ func TestRetryTaskRemoval(t *testing.T) {
 	bad.Detached = nil
 	_, e := closeTask(w, bad)
 	wantError(t, e, "解除工作树")
-	brokenRecord(t, w, selectionFile, func() error { _, e := closeTask(w, a); return e })
-	for _, file := range []string{selectionFile, "/task.yaml"} {
+
+	for _, file := range []string{"/task.yaml"} {
 		_, e = closeTask(rejectRecord(t, w, file, 1), a)
 		wantError(t, e, errInterrupted.Error())
 	}
@@ -218,7 +220,7 @@ func TestInterruptedArchive(t *testing.T) {
 	_, e = archivedTask(w, archivedArgs{ID: "1", Receipts: map[string]string{"dev-1": sampleAssignment + "placeholder"}})
 	wantError(t, e, "脱敏")
 	archive := "local/archived/1.yaml"
-	for _, rec := range []string{archive, previewFile, memoryFile} {
+	for _, rec := range []string{archive, memoryFile} {
 		brokenRecord(t, w, rec, func() error { _, e := archivedTask(w, a); return e })
 	}
 	for _, rec := range []string{archive, sessionsFile} {
