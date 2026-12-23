@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.9.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.10.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.9.0_windows_amd64.zip` | `dev-mgmt_0.9.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.9.0_darwin_amd64.zip` | `dev-mgmt_0.9.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.9.0_linux_amd64.zip` | `dev-mgmt_0.9.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.10.0_windows_amd64.zip` | `dev-mgmt_0.10.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.10.0_darwin_amd64.zip` | `dev-mgmt_0.10.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.10.0_linux_amd64.zip` | `dev-mgmt_0.10.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -127,9 +127,11 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 未启用钩子时仍可显式使用 `dev-mgmt:workspace` 技能。要求提交时让 Agent 先运行插件 `git precommit`，按[提交流程](plugins/dev-mgmt/skills/workspace/references/delivery.md#创建正式提交)核对清单、测试价值和分组。展示前由 Agent 执行 `figure save`，历史图片按授权使用 `figure collect` 补录。直接用 `ops route` 核对运维目标，使用 `rotation check` 补录可核实的已完成轮次。历史不完整时按估算处理。已有会话若仍加载旧版技能，请刷新插件或重启客户端后核对版本。
 
-v0.9.0 沿用 v0.8.0 的三项钩子命令。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
+v0.10.0 沿用 v0.9.0 的三项钩子命令。更新后以实际安装副本的 `doctor hooks` 回执为准。若显示需复核，请在设置中检查新命令。钩子遇到项目锁竞争时会在工作区内暂存统计及符合收件规则的图片，随后重试。未信任时应使用上面的手动路径。
 
 ### 旧工作区兼容
+
+**v0.10.0 增加提交增量检查、误报复核和原生 Git 交接。** 旧项目无需重新初始化，已有回执保留。升级后重新运行 `git precommit` 和提交预检，勿重放旧计划。普通脚本默认仍由插件提交。遇到 `SECRET_REVIEW_REQUIRED` 时按[命中复核](plugins/dev-mgmt/skills/workspace/references/delivery.md#敏感内容增量检查)处理 `data.findings`，不要自动填充确认。已使用新版原生交接的项目，在降级或更换会话前先用 `git commit-record` 核实并完成或取消当前交接。旧版无法识别待交接状态。
 
 **v0.9.0 增加目录复查和运行环境交接。** 升级不会搬动已有项目。旧版整理式项目中只有理由的保留项显示为 `review_retention`，可能令 `completion` 暂时回到 `pending`，日常开发仍可继续。需要整理时让主会话按[重新整理](plugins/dev-mgmt/skills/workspace/references/setup.md#已接管项目重新整理)执行。原位或全新模式也可主动选择这条路径。已有仓库、会话和运维配置保持不变。
 
