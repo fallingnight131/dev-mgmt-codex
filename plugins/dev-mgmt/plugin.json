@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "整理工作区，管理多仓库开发、派生任务与独立交付、项目图册、会话轮换与归档交接、按需预览、多实例运行和排队验收。",
   "extensions": {
     "com.openai": {
