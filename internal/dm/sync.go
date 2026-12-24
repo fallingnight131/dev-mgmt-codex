@@ -160,16 +160,20 @@ func (w *workspace) baseID(id string, r repository, g git, base string) (string,
 }
 
 type syncArgs struct {
-	Plan          string `json:"plan"`
-	ParentVersion string `json:"parent_version"`
-	ReplayFrom    string `json:"replay_from"`
-	ID            string `json:"id"`
-	Repo          string `json:"repo"`
-	BaseID        string `json:"base_id"`
-	Strategy      string `json:"strategy"`
-	Identity      string `json:"identity"`
-	Confirm       bool   `json:"confirm"`
-	Shared        bool   `json:"shared"`
+	Collaboration      string `json:"collaboration,omitempty"`
+	RewriteAuthorized  bool   `json:"rewrite_authorized,omitempty"`
+	ImpactAcknowledged bool   `json:"impact_acknowledged,omitempty"`
+	Coordinated        bool   `json:"coordinated,omitempty"`
+	Plan               string `json:"plan"`
+	ParentVersion      string `json:"parent_version"`
+	ReplayFrom         string `json:"replay_from"`
+	ID                 string `json:"id"`
+	Repo               string `json:"repo"`
+	BaseID             string `json:"base_id"`
+	Strategy           string `json:"strategy"`
+	Identity           string `json:"identity"`
+	Confirm            bool   `json:"confirm"`
+	Shared             bool   `json:"shared"`
 }
 
 func gitSync(w *workspace, in syncArgs) (any, error) {
@@ -208,8 +212,19 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if in.ReplayFrom != "" && in.ReplayFrom != p.Replay {
 		return p, errors.New("实际 replay_from 与记录不符")
 	}
+	if p.Rewrite != nil {
+		if e = w.authorizeRewrite(t, g, p, in); e != nil {
+			return p, e
+		}
+	}
 	head, sha, strategy := p.Before, p.Base, p.Action
 	result := Object{"id": t.ID, "repo": in.Repo, "before": head, "base_id": sha, "branch": tr.Branch, "mode": p.Mode, "plan": p.Plan, "action": strategy}
+	if len(p.Impact) > 0 {
+		result["impact"] = p.Impact
+	}
+	if p.Rewrite != nil {
+		result["rewrite"], result["collaboration"] = p.Rewrite, p.Collaboration
+	}
 	if strategy == "unchanged" {
 		if p.Mode == "pending" && p.Main == "" {
 			if included, err := g.ancestor(sha, p.ParentTip); err != nil || included {
@@ -219,7 +234,7 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 		tr.syncedTo(p, "")
 		return result, t.save(w)
 	}
-	if strategy == "merge" && p.Mode != "baseline" {
+	if strategy == "merge" && p.checkpoint() {
 		if _, code, err := g.exec(nil, "merge-tree", "--write-tree", head, sha); err != nil || code != 0 {
 			return result, errors.New("MERGE_REVIEW_REQUIRED 正式目标合并存在冲突或无法试算，请核对父版本和子任务增量，未改动工作树")
 		}
@@ -236,10 +251,10 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	if e != nil {
 		return result, e
 	}
-	if saved.Head != p.Before || saved.Branch != p.Branch || p.Mode != "baseline" && saved.Changes != p.Dirty {
+	if saved.Head != p.Before || saved.Branch != p.Branch || p.checkpoint() && saved.Changes != p.Dirty {
 		return result, errors.Join(errors.New("PLAN_CHANGED 同步前的分支或本地改动已变化"), w.restore(g, t.ID, in.Repo, saved, true))
 	}
-	if p.Mode != "baseline" {
+	if p.checkpoint() {
 		cp := &syncCheckpoint{Sync: p, Ref: ref}
 		cp.Digest = cp.seal(tr)
 		tr.PendingSync = cp
@@ -285,6 +300,7 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	}
 	tr.PendingSync = nil
 	tr.syncedTo(p, applied)
+	tr.recordRewrite(p, ref, current)
 	if o := tr.Origin; o != nil {
 		result["parent_tip"], result["applied_tip"], result["synced_main"] = o.Tip, o.boundary(), o.Main
 	}

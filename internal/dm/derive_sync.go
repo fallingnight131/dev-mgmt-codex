@@ -125,7 +125,7 @@ func (w *workspace) syncDestination(t task, in syncArgs, r repository, original,
 	return nil
 }
 
-// For a private stack count the inherited prefix, never infer the split
+// Count the inherited prefix, never infer the split
 // from messages, path names or the parent's current (possibly newer) tip.
 func (g git) linearRange(from, head, boundary string) (int, int, error) {
 	raw, e := g.run("rev-list", "--reverse", "--parents", from+".."+head)
@@ -150,9 +150,15 @@ func (g git) linearRange(from, head, boundary string) (int, int, error) {
 	return count, inherited, nil
 }
 
-func (p *syncPlan) privateReplay(g git) error {
+func (p *syncPlan) prepareReplay(g git) error {
 	var parent string
-	if p.Mode == "pending" || p.Mode == "combined" {
+	if p.Mode == "baseline" && p.Rewrite != nil {
+		fork, err := g.run("merge-base", "--all", p.Before, p.Base)
+		if err != nil || !objectID(fork) {
+			return errors.New("无法确定唯一的主干分叉点")
+		}
+		p.Replay = fork
+	} else if p.Mode == "pending" || p.Mode == "combined" {
 		fork, err := g.run("merge-base", "--all", p.Applied, p.Base)
 		if err != nil || !objectID(fork) {
 			return errors.New("无法确定唯一的主干分叉点")

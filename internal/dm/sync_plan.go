@@ -6,34 +6,41 @@ import (
 )
 
 type syncPlan struct {
-	ID           string   `json:"id" yaml:"id"`
-	Repo         string   `json:"repo" yaml:"repo"`
-	Branch       string   `json:"branch" yaml:"branch"`
-	Before       string   `json:"before" yaml:"before"`
-	Base         string   `json:"base_id" yaml:"base_id"`
-	Target       string   `json:"target" yaml:"target"`
-	FetchBase    string   `json:"fetch_base,omitempty" yaml:"fetch_base,omitempty"`
-	Dirty        string   `json:"local_changes,omitempty" yaml:"local_changes,omitempty"`
-	Mode         string   `json:"mode" yaml:"mode"`
-	Source       string   `json:"from_task,omitempty" yaml:"from_task,omitempty"`
-	ParentTip    string   `json:"parent_tip,omitempty" yaml:"parent_tip,omitempty"`
-	Applied      string   `json:"applied_tip,omitempty" yaml:"applied_tip,omitempty"`
-	Main         string   `json:"synced_main,omitempty" yaml:"synced_main,omitempty"`
-	ParentHead   string   `json:"parent_head,omitempty" yaml:"parent_head,omitempty"`
-	ParentState  string   `json:"parent_state,omitempty" yaml:"parent_state,omitempty"`
-	ParentPushed string   `json:"parent_pushed,omitempty" yaml:"parent_pushed,omitempty"`
-	ParentShared bool     `json:"parent_shared,omitempty" yaml:"parent_shared,omitempty"`
-	Shared       bool     `json:"shared" yaml:"shared"`
-	Children     []string `json:"downstream,omitempty" yaml:"downstream,omitempty"`
-	Published    []string `json:"shared_downstream,omitempty" yaml:"shared_downstream,omitempty"`
-	Order        []string `json:"suggested_order" yaml:"suggested_order"`
-	Action       string   `json:"action" yaml:"action"`
-	Reason       string   `json:"reason" yaml:"reason"`
-	Rewritten    bool     `json:"rewritten,omitempty" yaml:"rewritten,omitempty"`
-	Replay       string   `json:"replay_from,omitempty" yaml:"replay_from,omitempty"`
-	Count        int      `json:"replay_count,omitempty" yaml:"replay_count,omitempty"`
-	Inherited    int      `json:"inherited_count,omitempty" yaml:"inherited_count,omitempty"`
-	Plan         string   `json:"plan" yaml:"plan"`
+	ID            string        `json:"id" yaml:"id"`
+	Repo          string        `json:"repo" yaml:"repo"`
+	Branch        string        `json:"branch" yaml:"branch"`
+	Before        string        `json:"before" yaml:"before"`
+	Base          string        `json:"base_id" yaml:"base_id"`
+	Target        string        `json:"target" yaml:"target"`
+	FetchBase     string        `json:"fetch_base,omitempty" yaml:"fetch_base,omitempty"`
+	Dirty         string        `json:"local_changes,omitempty" yaml:"local_changes,omitempty"`
+	Mode          string        `json:"mode" yaml:"mode"`
+	Source        string        `json:"from_task,omitempty" yaml:"from_task,omitempty"`
+	ParentTip     string        `json:"parent_tip,omitempty" yaml:"parent_tip,omitempty"`
+	Applied       string        `json:"applied_tip,omitempty" yaml:"applied_tip,omitempty"`
+	Main          string        `json:"synced_main,omitempty" yaml:"synced_main,omitempty"`
+	ParentHead    string        `json:"parent_head,omitempty" yaml:"parent_head,omitempty"`
+	ParentState   string        `json:"parent_state,omitempty" yaml:"parent_state,omitempty"`
+	ParentPushed  string        `json:"parent_pushed,omitempty" yaml:"parent_pushed,omitempty"`
+	ParentShared  bool          `json:"parent_shared,omitempty" yaml:"parent_shared,omitempty"`
+	Collaboration string        `json:"collaboration,omitempty" yaml:"collaboration,omitempty"`
+	Recommended   string        `json:"recommended,omitempty" yaml:"recommended,omitempty"`
+	Pushed        string        `json:"pushed,omitempty" yaml:"pushed,omitempty"`
+	Review        string        `json:"review,omitempty" yaml:"review,omitempty"`
+	ReviewState   string        `json:"review_state,omitempty" yaml:"review_state,omitempty"`
+	Impact        []syncImpact  `json:"impact,omitempty" yaml:"impact,omitempty"`
+	Rewrite       *rewriteScope `json:"rewrite,omitempty" yaml:"rewrite,omitempty"`
+	Shared        bool          `json:"shared" yaml:"shared"`
+	Children      []string      `json:"downstream,omitempty" yaml:"downstream,omitempty"`
+	Published     []string      `json:"shared_downstream,omitempty" yaml:"shared_downstream,omitempty"`
+	Order         []string      `json:"suggested_order" yaml:"suggested_order"`
+	Action        string        `json:"action" yaml:"action"`
+	Reason        string        `json:"reason" yaml:"reason"`
+	Rewritten     bool          `json:"rewritten,omitempty" yaml:"rewritten,omitempty"`
+	Replay        string        `json:"replay_from,omitempty" yaml:"replay_from,omitempty"`
+	Count         int           `json:"replay_count,omitempty" yaml:"replay_count,omitempty"`
+	Inherited     int           `json:"inherited_count,omitempty" yaml:"inherited_count,omitempty"`
+	Plan          string        `json:"plan" yaml:"plan"`
 }
 
 func gitSyncPlan(w *workspace, in syncArgs) (any, error) {
@@ -55,7 +62,7 @@ func gitSyncPlan(w *workspace, in syncArgs) (any, error) {
 }
 
 func (g git) sharedBranch(tr *taskRepo) (bool, error) {
-	if tr.Pushed != "" || tr.Review != "" {
+	if tr.Pushed != "" || tr.Review != "" || tr.Rewrite != nil {
 		return true, nil
 	}
 	u, e := g.run("for-each-ref", "--format=%(upstream)", "refs/heads/"+tr.Branch)
@@ -78,16 +85,9 @@ func (p *syncPlan) relationships(w *workspace, g git, t task) error {
 		return e
 	}
 	p.Order = []string{t.ID}
-	byParent := map[string][]task{}
 	for _, other := range all {
 		x := other.Repos[p.Repo]
-		if x == nil {
-			continue
-		}
-		if o := x.Origin; o != nil && o.Resolution == "" && o.Landed == "" {
-			byParent[o.Task] = append(byParent[o.Task], other)
-		}
-		if other.ID != p.Source {
+		if x == nil || other.ID != p.Source {
 			continue
 		}
 		p.ParentState, p.ParentPushed = other.State, x.Pushed
@@ -111,35 +111,7 @@ func (p *syncPlan) relationships(w *workspace, g git, t task) error {
 			p.Order = []string{other.ID, t.ID}
 		}
 	}
-	// A published grandchild can expose a private parent's commits too.
-	// Follow the repository's real provenance, including closed intermediates.
-	queue := []string{t.ID}
-	seen := map[string]bool{t.ID: true}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		for _, child := range byParent[current] {
-			if seen[child.ID] {
-				return errors.New("派生任务关系存在环或重复编号")
-			}
-			seen[child.ID] = true
-			queue = append(queue, child.ID)
-			x := child.Repos[p.Repo]
-			if child.State == "closed" || x.Retired {
-				continue
-			}
-			p.Children = append(p.Children, child.ID)
-			shared, err := g.sharedBranch(x)
-			if err != nil {
-				return err
-			}
-			if shared {
-				p.Published = append(p.Published, child.ID)
-			}
-		}
-	}
-	p.Shared = p.Shared || len(p.Published) > 0
-	return nil
+	return p.downstream(all, g, t)
 }
 
 func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
@@ -147,7 +119,11 @@ func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
 	if tr.PendingSync != nil {
 		return syncPlan{}, errSyncPending
 	}
-	p := syncPlan{ID: t.ID, Repo: in.Repo, Branch: tr.Branch, Target: tr.Delivery.Target}
+	p := syncPlan{ID: t.ID, Repo: in.Repo, Branch: tr.Branch, Target: tr.Delivery.Target,
+		Collaboration: in.Collaboration, Pushed: tr.Pushed, Review: tr.Review, ReviewState: tr.ReviewState}
+	if !slices.Contains([]string{"", "unknown", "solo", "team"}, in.Collaboration) {
+		return p, errors.New("协作方式请选择 solo、team 或 unknown")
+	}
 	r, original, e := w.repo(in.Repo)
 	if e != nil {
 		return p, e
@@ -172,7 +148,7 @@ func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
 	if v, ok := r.Overrides["git"]["sync_strategy"].(string); ok {
 		configured = v
 	}
-	p.Action = configured
+	p.Recommended, p.Action = configured, configured
 	if in.Strategy != "" {
 		p.Action = in.Strategy
 	}
@@ -183,7 +159,7 @@ func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
 	if e != nil {
 		return p, e
 	}
-	p.Shared = p.Shared || in.Shared
+	p.Shared = p.Shared || in.Shared || in.Collaboration == "team"
 	if e = p.relationships(w, g, t); e != nil {
 		return p, e
 	}
@@ -198,7 +174,10 @@ func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
 	if p.Action != "rebase" {
 		p.Order = []string{p.ID}
 	}
-	if p.Mode != "baseline" && p.Action != "unchanged" {
+	if p.Action == "unchanged" || p.Action == "ff-only" {
+		p.Recommended = p.Action
+	}
+	if p.checkpoint() && p.Action != "unchanged" {
 		if clean, err := g.clean(false); err != nil {
 			return p, err
 		} else if !clean {
@@ -210,7 +189,7 @@ func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
 	}
 	// Guard a user-approved operation against changed inputs, including a
 	// newly published branch or newly created dependent task.
-	p.Plan = fingerprint([]any{p, t.Rev, tr, in.ParentVersion, in.Identity, configured, w.Root})
+	p.Plan = fingerprint([]any{p, t.Rev, tr, in.ParentVersion, in.Identity, in.Strategy, in.Shared, configured, w.Root})
 	return p, nil
 }
 
@@ -219,7 +198,8 @@ func (p *syncPlan) choose(g git, tr *taskRepo, in syncArgs) error {
 	if e != nil {
 		return e
 	}
-	if included && (p.Replay == "" || p.Mode == "landing" && (in.Strategy == "merge" || p.Shared)) {
+	keepPrefix := in.Strategy == "merge" || p.Shared && in.Strategy == "" && !p.preferReplay()
+	if included && (p.Replay == "" || p.Mode == "landing" && keepPrefix) {
 		p.Action, p.Reason = "unchanged", "目标已包含在工作树历史中"
 		p.Order = []string{p.ID}
 		return nil
@@ -242,12 +222,18 @@ func (p *syncPlan) choose(g git, tr *taskRepo, in syncArgs) error {
 		p.Reason = "本次明确选择的策略"
 	}
 	if p.Shared {
-		if in.Strategy == "rebase" {
-			return errors.New("SHARED_BRANCH 已共享分支不自动变基，请确认协作策略")
+		if !p.preferReplay() {
+			p.Recommended = "merge"
 		}
-		p.Action, p.Reason = "merge", "已推送、评审中或共享的分支保留历史"
-		if len(p.Published) > 0 {
-			p.Reason = "下游任务已共享，保留其依赖的提交"
+		if in.Strategy == "" {
+			p.Action = p.Recommended
+			p.Reason = "协作情况未确认、多人维护或有已共享下游时优先合并"
+			if p.Collaboration == "solo" && len(p.Published) == 0 {
+				p.Reason = "单人维护，按项目策略同步，改写已共享历史须另行确认"
+			}
+		}
+		if p.Action == "rebase" && p.Collaboration != "solo" && p.Collaboration != "team" {
+			return errors.New("SHARED_BRANCH 请核实分支由单人还是多人维护，选择 collaboration=solo 或 team 后再规划 rebase，也可选择 merge")
 		}
 	}
 	if p.Mode == "parent" && p.Main != "" {
@@ -259,30 +245,42 @@ func (p *syncPlan) choose(g git, tr *taskRepo, in syncArgs) error {
 			if p.Replay != "" || in.Strategy == "rebase" {
 				return errors.New("父版本不包含已同步主干，请先更新父任务，避免丢失主干改动")
 			}
-			p.Action, p.Reason = "merge", "保留此前单独同步的主干"
+			p.Action, p.Recommended, p.Reason = "merge", "merge", "保留此前单独同步的主干"
 		}
 	}
-	if p.Mode == "parent" && p.Rewritten && p.Action == "merge" {
-		return errors.New("父历史已改写，不能直接并入替换版本，请核对实际增量")
-	}
-	if p.Action == "rebase" {
-		if p.Mode != "baseline" {
-			merges, err := g.run("rev-list", "--merges", "-1", p.Base+".."+p.Before)
-			if err != nil {
-				return err
-			}
-			if merges != "" && in.Strategy == "" && !(p.Mode == "parent" && p.Replay != "") {
-				p.Action, p.Reason = "merge", "已有合并提交，保留历史结构"
-				return nil
-			}
-			if merges != "" {
-				return errors.New("派生历史含合并提交，请保留历史或先核对实际增量")
-			}
-			if len(p.Order) > 1 {
-				p.Reason = "双方均为私有分支，建议先同步父任务再重放本任务；本计划只更新当前工作树"
-			}
+	if p.Mode == "parent" && p.Rewritten {
+		if p.Action == "merge" {
+			return errors.New("父历史已改写，不能直接并入替换版本，请核对实际增量，确认后从原分界 rebase")
 		}
-		return p.privateReplay(g)
+		p.Recommended = "rebase"
 	}
-	return nil
+	if p.Action == "rebase" || p.Recommended == "rebase" {
+		// Only the range that would actually be replayed needs to be linear.
+		start := p.Base
+		if p.Replay != "" {
+			start = p.Replay
+		}
+		merges, err := g.run("rev-list", "--merges", "-1", start+".."+p.Before)
+		if err != nil {
+			return err
+		}
+		if merges != "" {
+			if in.Strategy == "rebase" || p.Mode == "parent" && p.Replay != "" {
+				return errors.New("重放范围含合并提交，请保留历史或先核对实际增量")
+			}
+			p.Action, p.Recommended, p.Reason = "merge", "merge", "已有合并提交，保留历史结构"
+		}
+	}
+	if p.Action != "rebase" {
+		return nil
+	}
+	if len(p.Order) > 1 {
+		p.Reason = "双方均为私有分支，建议先同步父任务再重放本任务。本计划只更新当前工作树"
+	}
+	if p.Shared {
+		if err := p.planRewrite(g, tr); err != nil {
+			return err
+		}
+	}
+	return p.prepareReplay(g)
 }

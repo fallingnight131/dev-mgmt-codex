@@ -177,6 +177,20 @@ func taskDependency(w *workspace, a dependencyArgs) (any, error) {
 	out["applied_tip"], out["synced_main"] = o.boundary(), o.Main
 	out["fetch_base"] = tr.formalName(r)
 	out["pending_sync"] = tr.PendingSync != nil
+	if !landed && latest != "" && latest != o.Tip {
+		// A moved parent is not an instruction to change the child's base.
+		// Keep its original boundary for an explicit, separate restack.
+		if contains, err := g.ancestor(o.Tip, latest); err != nil {
+			out["parent_history_unknown"] = true
+		} else if !contains {
+			if older, err := g.ancestor(latest, o.Tip); err == nil && !older {
+				out["parent_history_changed"] = true
+				out["needs_reconcile"] = true
+			} else {
+				out["parent_history_unknown"] = true
+			}
+		}
+	}
 	if landed && o.Landed == "" && o.Resolution == "" {
 		included, err := g.ancestor(o.boundary(), base)
 		if err != nil {

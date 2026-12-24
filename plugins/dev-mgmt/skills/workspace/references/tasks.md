@@ -44,7 +44,9 @@ A 为来源，B 为新任务。在工作区根执行插件命令。下文的编�
 
 按[同步指南](delivery.md#同步)调用 `git sync-plan` 和 `git sync`。`pending` 表示 A 未落地，仍然允许 B 获取主干上的其他更新。`parent` 表示跟进指定的 A 版本。`landing` 表示按已核实的正式目标收敛，`combined` 表示经确认连同 A 一起交付，`baseline` 表示常规基线同步。
 
-私有 B 独立变基时，插件验证线性区间、保留空提交，记录父版本在 B 内的新分界。`replay_count` 是本次重放总数，`inherited_count` 是其中的父提交数。在 A 落地后重新规划，私有 B 只重放 B 的增量。B 已共享或历史包含合并时优先 merge。跟进新父版本会丢失已经同步的主干时，保留历史或先更新 A。父历史已改写且无法安全更新时，先核对真实增量。不得为通过检查自行改分界、清除依赖或覆盖远端。
+B 单独同步时，插件核对实际重放区间，保留空提交，记录父版本在 B 内的新分界。`replay_count` 为重放总数，`inherited_count` 为父提交数。单人维护且历史线性的 B 可以选择 rebase，即使已经推送或有 MR。多人协作或有已共享下游时优先 merge。重放区间内存在合并提交时保留历史。A 落地后重新核对正式目标，选择变基时只重放 B 的增量。
+
+A 改写历史后，B 的 `origin.tip` 和 `applied_tip` 仍指向旧版本。`task dependency` 发现父分支与原版本分叉时会返回 `parent_history_changed:true` 和 `needs_reconcile:true`，无法核实时检查 `parent_history_unknown`。不要把两版父提交都带入 B。用户要求跟进 A 时用 `parent_version:"pushed"` 或所选版本重新规划，核实旧父分界和 B 的独立提交。若 A 尚未包含 B 已同步的主干，先更新 A 或暂缓。B 的本地变基、[更新已发布的 B](delivery.md#安全强推)和继续调整下游逐项核对。不能改写依赖记录来跳过检查。
 
 ### 推送和交付
 

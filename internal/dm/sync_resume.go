@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var errSyncPending = errors.New("SYNC_PENDING 派生同步中断，请先用 git sync-resume 核对结果")
+var errSyncPending = errors.New("SYNC_PENDING 同步中断，请先用 git sync-resume 核对结果")
 
 // The new parent boundary is not in the task record until the native Git
 // operation and the user's index have both been verified. Keep the old
@@ -17,7 +17,12 @@ type syncCheckpoint struct {
 }
 
 func (cp syncCheckpoint) seal(tr *taskRepo) string {
-	return fingerprint([]any{cp.Sync, cp.Ref, tr.Origin, tr.Start, tr.Synced, tr.Worktree})
+	fields := []any{cp.Sync, cp.Ref, tr.Origin, tr.Start, tr.Synced, tr.Worktree}
+	// The original tuple must still verify checkpoints created before v0.11.
+	if cp.Sync.Rewrite != nil || tr.Rewrite != nil {
+		fields = append(fields, tr.Rewrite, tr.Delivery, tr.Remotes, tr.Pushed, tr.Review, tr.Merged)
+	}
+	return fingerprint(fields)
 }
 
 type syncResumeArgs struct {
@@ -37,7 +42,7 @@ func gitSyncResume(w *workspace, in syncResumeArgs) (any, error) {
 	}
 	tr := t.Repos[in.Repo]
 	if tr == nil || tr.PendingSync == nil {
-		return nil, errors.New("没有待核实的派生同步记录")
+		return nil, errors.New("没有待核实的同步记录")
 	}
 	cp := tr.PendingSync
 	p := cp.Sync
@@ -104,6 +109,7 @@ func gitSyncResume(w *workspace, in syncResumeArgs) (any, error) {
 	out["evidence"] = in.Evidence
 	if action == "record" {
 		tr.syncedTo(p, applied)
+		tr.recordRewrite(p, cp.Ref, current)
 	}
 	tr.PendingSync = nil
 	if e = w.save("tasks/"+t.ID+"/sync/"+in.Repo+"/"+plan+".yaml", out); e != nil {

@@ -11,6 +11,7 @@ import (
 
 type taskRepo struct {
 	PendingSync   *syncCheckpoint   `json:"pending_sync,omitempty" yaml:"pending_sync,omitempty"`
+	Rewrite       *branchRewrite    `json:"rewrite,omitempty" yaml:"rewrite,omitempty"`
 	Origin        *taskOrigin       `json:"origin,omitempty" yaml:"origin,omitempty"`
 	ReviewTarget  string            `json:"review_target,omitempty" yaml:"review_target,omitempty"`
 	ReviewHead    string            `json:"review_head,omitempty" yaml:"review_head,omitempty"`

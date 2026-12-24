@@ -8,12 +8,15 @@ import (
 )
 
 type pushArgs struct {
-	IncludeInherited bool   `json:"include_inherited"`
-	ID               string `json:"id"`
-	Repo             string `json:"repo"`
-	Account          string `json:"account"`
-	Plan             string `json:"plan"`
-	Confirm          bool   `json:"confirm"`
+	ForceWithLease     string `json:"force_with_lease,omitempty"`
+	ImpactAcknowledged bool   `json:"impact_acknowledged,omitempty"`
+	Coordinated        bool   `json:"coordinated,omitempty"`
+	IncludeInherited   bool   `json:"include_inherited"`
+	ID                 string `json:"id"`
+	Repo               string `json:"repo"`
+	Account            string `json:"account"`
+	Plan               string `json:"plan"`
+	Confirm            bool   `json:"confirm"`
 }
 
 func (w *workspace) checkBinding(t task, id string, g git) error {
@@ -100,14 +103,25 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 	}
 	before := heads[d.Source]
 	result := Object{"task": t.ID, "repo": in.Repo, "head": head, "account": in.Account, "remote_before": before, "binding": tr.Remotes, "delivery": d}
+	var lease *leasePlan
 	if before != "" && before != head {
 		ok, e := g.ancestor(before, head)
-		if e != nil || !ok || before != tr.Pushed {
+		if e != nil || before != tr.Pushed && (tr.Rewrite == nil || before != tr.Rewrite.Scope.Expected) {
 			return result, errors.New("远端源分支出现未登记更新，停止推送")
 		}
+		if !ok {
+			lease, e = w.planLease(g, t, in.Repo, before, head)
+			if e != nil {
+				return result, e
+			}
+			result["lease"] = lease
+		}
 	}
-	if tr.Pushed != "" && before == "" {
+	if (tr.Pushed != "" || tr.Rewrite != nil) && before == "" {
 		return result, errors.New("登记的远端分支已被删除，停止重建")
+	}
+	if in.ForceWithLease != "" && lease == nil {
+		return result, errors.New("无需或不允许强推，请重新核实普通推送计划")
 	}
 	if e = w.checkSourceRange(in.Repo, tr, g, head); e != nil {
 		return result, e
@@ -155,7 +169,15 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 		return result, errors.New("INHERITED_COMMITS 首次发布的来源提交须另行确认 include_inherited")
 	}
 	if before != head {
-		if _, e = g.run("push", "--no-follow-tags", "--recurse-submodules=no", "--porcelain", d.PushRemote, head+":refs/heads/"+d.Source); e != nil {
+		push := []string{"push", "--no-follow-tags", "--recurse-submodules=no", "--porcelain"}
+		ref := "refs/heads/" + d.Source
+		if lease != nil {
+			if e = lease.authorize(in); e != nil {
+				return result, e
+			}
+			push = append(push, "--force-with-lease="+ref+":"+before)
+		}
+		if _, e = g.run(append(push, d.PushRemote, head+":"+ref)...); e != nil {
 			return result, e
 		}
 	}
@@ -165,6 +187,13 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 	}
 	if tr.Pushed != head {
 		tr.Merged = ""
+	}
+	if tr.Rewrite != nil {
+		result["rewrite"] = tr.Rewrite
+		if e = w.refreshSource(g, in.Repo, tr, head); e != nil {
+			return result, e
+		}
+		tr.Rewrite = nil
 	}
 	tr.Pushed, tr.PushedAt = head, now()
 	if e = t.save(w); e != nil {
@@ -289,7 +318,7 @@ func bindRemote(w *workspace, in bindRemoteArgs) (any, error) {
 	}
 	tr := t.Repos[in.Repo]
 	d := in.Delivery
-	if tr.Pushed != "" || tr.Review != "" {
+	if tr.Pushed != "" || tr.Review != "" || tr.Rewrite != nil {
 		return nil, errors.New("分支已有交付记录，不能改写归属")
 	}
 	remote, e := g.remoteHash(d.PushRemote, true)
