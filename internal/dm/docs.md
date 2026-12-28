@@ -22,11 +22,12 @@
 | `operations/` | 环境说明、部署、回退和故障处理手册 |
 | `manuals/` | 用户和管理员使用手册 |
 
-同一调研主题持续维护 `research/<主题>/调研.md`。需要记录复现步骤时补充 `技术验证.md`，有附件时再创建主题下的 `assets/`。
+同一调研主题持续维护 `research/<主题>/调研.md`。需要记录复现步骤时补充 `技术验证.md`，有文档附件时再创建主题下的 `assets/`。
 
 ## 其他资料
 
 - 外部规范和参考资料见工作区的 `references/`。
+- 技术验证、方案对比和调优需要留存材料时，可在工作区的 `artifacts/experiments/<主题>/runs/<轮次>/` 按需保存。共用文件和跨轮分析可放在同一主题的 `shared/`、`comparisons/`。文档直接引用原件，已有材料可继续放在原处。
 - 实际验收样本、截图、报告和交付件保存在 `artifacts/`。
 - 首次收录图片后，可在 `artifacts/figures/index.html` 浏览项目图册，通过 `figure find` 查看原图和历史版本。
 - 任务进度、会话记忆和可执行的运维配置分别保存在 `.dev-mgmt/tasks/`、`.dev-mgmt/memory/` 和 `.dev-mgmt/operations/`。

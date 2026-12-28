@@ -29,14 +29,14 @@ func TestBundledGuides(t *testing.T) {
 			t.Fatal("broken skill link")
 		}
 	}
-	if len(guides) != 9 {
-		t.Fatalf("unexpected guide count %d", len(guides))
-	}
 	count := 0
 	samples := regexp.MustCompile("(?s)\x60\x60\x60json\\s+(.*?)\x60\x60\x60")
 	for name, b := range contents {
 		if !strings.HasPrefix(name, skillDir) || !strings.HasSuffix(name, ".md") {
 			continue
+		}
+		if ref := strings.TrimPrefix(name, skillDir); strings.HasPrefix(ref, "references/") && !guides[ref] {
+			t.Errorf("bundled guide %s is missing from SKILL.md", ref)
 		}
 		for _, m := range samples.FindAllSubmatch(b, -1) {
 			if !json.Valid(m[1]) {

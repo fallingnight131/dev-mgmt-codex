@@ -106,6 +106,7 @@ CLI 默认读取 `CODEX_THREAD_ID`。缺失时先从客户端取得真实 ID，�
 ```
 
 - `repos/` 是原仓库，`references/` 只读，外部参考可只登记绝对路径。`worktrees/tasks/`、`worktrees/integration/<实例>/`、`worktrees/experiments/` 分别按需存放任务、固定输入和实验的原生 Git 检出。保留旧 `worktrees/preview/`。新任务默认只成为运行候选。外部规范归入 `references/docs/`，验收成果、构建产物、交付件和报告放在 `artifacts/`。
+- [实验材料](experiments.md)按需使用 `artifacts/experiments/<主题>/`。初始化不预建空轮次，升级不改现有实验登记。已有 `验证/`、调研附件、历史报告和工具输出可原位引用。用户明确要求整理时按项目规则核对引用、运行中的写入和保留范围，先确认再移动。沿用下文对保留项的确认规则。
 - 仅在整理式初始化中按确认清单迁移资料。全新初始化的空白工作区在 `docs/` 下只生成 `README.md` 导航页。根仓库留在原位且待接管时，等交接完成、再次执行 `init apply` 后再检查导航。迁移根仓库后独立检查工作区导航与仓库文档。首次写入或迁入实际文档时只建所需目录。业务仓库随代码维护的正式文档留在仓库中，导航只引用原文。分类见[任务协作](work.md#项目文档)。
 - `.dev-mgmt/workspace.yaml` 存放默认配置，`repositories.yaml` 存放职责和覆盖项，`local/` 存放会话映射、连接、身份和可选凭据，`state/` 存放运行记录。核实项目忽略规则，禁止把本机资料加入业务提交。重复接管先读 `status`，只补缺项，不覆盖用户手改配置。
 - 项目级 `identity use` 输入 `{"id":"work","confirm":true}`。单仓库覆盖用 `{"id":"work","repo":"web","confirm":true}`。新身份不需要个人主干别名，旧项目保留已登记别名以保护历史分支。用户要求调整规则时更新配置，说明影响范围。

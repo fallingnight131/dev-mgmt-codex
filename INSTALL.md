@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.12.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.13.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.12.0_windows_amd64.zip` | `dev-mgmt_0.12.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.12.0_darwin_amd64.zip` | `dev-mgmt_0.12.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.12.0_linux_amd64.zip` | `dev-mgmt_0.12.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.13.0_windows_amd64.zip` | `dev-mgmt_0.13.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.13.0_darwin_amd64.zip` | `dev-mgmt_0.13.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.13.0_linux_amd64.zip` | `dev-mgmt_0.13.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -129,6 +129,10 @@ codex plugin list --marketplace dev-mgmt-codex --json
 v0.12.0 移除了 `PostCompact`。安装后在项目外用实际安装副本检查 `doctor hooks`，看两项各自的状态。信任状态由客户端决定。仍加载旧版的长会话先刷新插件或重启客户端，核对版本和生效的技能。
 
 ### 旧工作区兼容
+
+**v0.13.0 增加[通用实验目录约定](plugins/dev-mgmt/skills/workspace/references/experiments.md)。** 无需重新初始化、修改配置或迁移数据库。首次需要留存独立实验材料时，Agent 可按需写入 `artifacts/experiments/<主题>/runs/<轮次>/`。旧的实验工作树和 `.dev-mgmt/local/experiments/` 登记继续使用，不用为每轮新建工作树。
+
+原有 `验证/`、调研附件、历史报告和训练输出可留在原位，从新轮次或调研文档引用。升级不扫描、搬移或清理这些文件。用户要求整理时，再核实占用、引用和重名项，按确认范围处理。回退后材料仍是普通文件，可按路径读取。两项 Hooks 的命令不变，安装后仍按客户端实际信任状态处理。
 
 **从 v0.11.x 升到 v0.12.0**。无需重新初始化。先核对运行中的命令、交接、验收和部署，再统一会话、监听和脚本使用的版本。不要重放旧计划。升级时不改既有仓库、项目规则、脚本、已绑定身份、长期记忆和运行服务。
 

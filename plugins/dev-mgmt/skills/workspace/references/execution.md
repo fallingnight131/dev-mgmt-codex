@@ -38,7 +38,7 @@ dev-mgmt run --repo web --service tests --check ui --toolchain node22-pnpm10 --t
 3. 临时文件使用 `DEV_MGMT_TMP_DIR`，临时下载和解压使用 `DEV_MGMT_DOWNLOAD_DIR`。前者同步设置 `TMPDIR`、`TEMP`、`TMP`、`GOTMPDIR`。依赖缓存位于 `DEV_MGMT_CACHE_DIR`，按工具隔离。`XDG_CACHE_HOME` 指向工作区的 `.dev-mgmt/cache/xdg/`。不要在磁盘根、用户主目录、系统临时目录和原仓库散放文件。
 4. 首次接入 pnpm 或配置变化时运行 `pnpm store path`，确认实际位置在 `pnpm_config_store_dir` 内。旧版或项目配置优先时，用 `pnpm install --store-dir "<工作区内的绝对路径>"` 等单次参数显式指定。仍不生效就先核对配置。不要用全局 `config set`。工具固定要求的 `node_modules` 等目录保留在任务工作树内。使用 npm、Yarn、pip、uv、Go、NuGet 时核实返回的缓存变量，其他工具按其支持的参数指定项目内目录。
 5. 本地服务脚本用 `DEV_MGMT_DATA_DIR` 解析数据库和持久文件，用 `DEV_MGMT_LOG_DIR` 保存日志。传 `instance_id` 后，临时文件、服务数据和日志按实例、方案及服务分开。例如 `.dev-mgmt/local/data/instances/selection/local/orders/orders.db`。启动前核对现有实例和连接，不覆盖已配置的数据库地址，不因新默认值另建空库或移动旧库。不了解这些变量的程序需要显式传入数据目录、连接串或输出路径。远端服务沿用远端配置。
-6. 确认可复用或需交付的成果归入 `artifacts/` 并登记。工作树回收不清理数据库，缓存清理不能连带删除数据或日志。发现旧的外部散落文件先报告路径和用途，未经授权不迁移或删除。完成后告诉用户需保留的输出放在哪里。
+6. 需保留的输出按用途归入 `artifacts/`。验收或交付成果按[成果指南](acceptance.md)登记。[实验材料](experiments.md)可直接按主题和轮次保存，无须登记。工作树回收不清理数据库，缓存清理不能连带删除数据或日志。发现旧的外部散落文件先报告路径和用途，未经授权不迁移或删除。完成后告诉用户需保留的输出放在哪里。
 
 ## 按需巡检
 

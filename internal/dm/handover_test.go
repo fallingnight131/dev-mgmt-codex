@@ -30,13 +30,24 @@ func TestHandover(t *testing.T) {
 	create := Object{"id": "page-layout", "repo": "web", "confirm": true}
 	s.ok("writer", "experiment create", create)
 	p := s.file("worktrees/experiments/page-layout/web")
+	runs := s.file("artifacts/experiments/分页/runs")
+	if exists(s.file("artifacts/experiments")) {
+		t.Fatal("creating a checkout should not create experiment materials")
+	}
+	first := filepath.Join(runs, "001-原方案", "results", "result.txt")
+	second := filepath.Join(runs, "002-重复表头", "results", "result.txt")
+	write(t, first, "original")
 	write(t, filepath.Join(p, "result.txt"), "test")
-	create["evidence"] = "研究记录第 1 版"
+	create["evidence"] = "分页对比及复现步骤已保存"
 	s.fail("writer", "experiment close", create)
-	must(t, os.Remove(filepath.Join(p, "result.txt")))
+	must(t, os.MkdirAll(filepath.Dir(second), 0700))
+	must(t, os.Rename(filepath.Join(p, "result.txt"), second))
 	s.ok("writer", "experiment close", create)
 	if exists(p) {
 		t.Fatal("left experiment")
+	}
+	if content(t, first) != "original" || content(t, second) != "test" {
+		t.Fatal("closing the checkout changed retained results")
 	}
 	s.ok("newlead", "session transfer", Object{"previous": "lead", "confirm": true, "evidence": "已交接"})
 	s.fail("lead", "session bind", Object{"session": Object{"id": "writer2", "role": "research"}, "confirm": true})
