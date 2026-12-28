@@ -239,14 +239,8 @@ func (w *workspace) planRoot(id string, c catalog, extra []string) (*rootLayout,
 	if !strings.Contains("\x00"+tracked, "\x00docs/") && !slices.Contains(paths(tracked), "docs") {
 		keep["docs"] = true
 	}
-	if !slices.Contains(paths(tracked), "AGENTS.md") {
-		if path, e := w.path("AGENTS.md"); e == nil {
-			if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() && st.Size() == int64(len(instructions)) {
-				if data, e := os.ReadFile(path); e == nil && string(data) == instructions {
-					keep["AGENTS.md"] = true
-				}
-			}
-		}
+	if !slices.Contains(paths(tracked), "AGENTS.md") && w.hasSeedInstructions() {
+		keep["AGENTS.md"] = true
 	}
 	all, err := os.ReadDir(w.Root)
 	if err != nil {

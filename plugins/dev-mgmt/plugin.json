@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.13.0",
-  "description": "按任务管理多仓库开发、原生 Git 与评审交付，支持技术验证、多轮实验、按需预览、服务复用、隔离验收、项目图册和手动会话交接。",
+  "version": "0.14.0",
+  "description": "按任务管理多仓库开发、原生 Git 与评审交付，支持调研成果复用、技术验证、多轮实验、按需预览、服务复用、隔离验收、项目图册和手动会话交接。",
   "extensions": {
     "com.openai": {
       "interface": {

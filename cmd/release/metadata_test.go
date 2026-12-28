@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,6 +50,28 @@ func TestBundledGuides(t *testing.T) {
 		t.Fatalf("missing skill examples (%d)", count)
 	}
 	t.Logf("validated %d examples in %d guides", count, len(guides))
+}
+
+// The skill supplies the dialog to the agent. Validate the bundled example
+// against the same two questions a user should see for a research request.
+func TestBundledTaskDialog(t *testing.T) {
+	guide := string(sourceBundle(t)[skillDir+"references/work.md"])
+	_, section, _ := strings.Cut(guide, "## 新建任务\n")
+	_, block, _ := strings.Cut(section, "```json\n")
+	sample, _, _ := strings.Cut(block, "```")
+	var dialog struct {
+		Questions []struct {
+			Title   string
+			Options []string
+		}
+	}
+	must(t, json.Unmarshal([]byte(sample), &dialog))
+	q := dialog.Questions
+	if len(q) != 2 || q[0].Title == "" || q[1].Title == "" ||
+		!slices.Equal(q[0].Options, []string{"调研任务", "开发任务"}) ||
+		len(q[1].Options) != 1 || strings.TrimSpace(q[1].Options[0]) == "" {
+		t.Fatalf("expected ranked task types and a suggested title, got %+v", q)
+	}
 }
 
 // The manifest and the skill interface resolve their icons from different roots.

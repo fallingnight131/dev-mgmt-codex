@@ -53,9 +53,13 @@ func hookOutput(in io.Reader) Object {
 	return Object{}
 }
 
-var promptReferences = regexp.MustCompile("(?s)```.*?```|`[^`]+`|“[^”]*”|「[^」]*」|\"[^\"]*\"|(?i:(不要|禁止|别|暂不|无需|不用)(再|去|帮我)?(启动|重启|停止|部署|提交|推送|变基)|(?:do not|don't|never) (?:start|stop|restart|deploy|commit))")
+var promptReferences = regexp.MustCompile("(?s)```.*?```|`[^`]+`|“[^”]*”|「[^」]*」|\"[^\"]*\"|(?i:(不要|禁止|别|暂不|无需|不用)(再|去|帮我)?(启动|重启|停止|部署|提交|推送|变基|创建|新建|新开|另开)|(?:do not|don't|never) (?:start|stop|restart|deploy|commit|create(?: a new)?))")
 
 const dispatchHint = "dev-mgmt：实际启停默认由运维负责，ops route 核对归属和在途请求。仅查看热更新无需派单。明确的本地代办按授权范围执行。咨询不执行。"
+
+const taskChoiceHint = "仅在用户要求新建任务时，用同一弹框确认类型和任务名。类型只列开发任务、调研任务，按意图排序。沿用用户给的名称或建议一个，可直接改名。两项确认后，调研不建开发分支，开发先查高度相关的调研，单独确认代码基线。"
+
+const researchHint = "按主题、编号或路径查阅调研原文和实验，按需引用适用结论。调研资料不决定 Git 起点。已有任务就地吸收，未要求新建时不另开任务。"
 
 // Match only short explicit handoff requests. Never infer one from latency,
 // conversation length, quoted examples or a question about rotation.
@@ -128,15 +132,43 @@ func taskPrompt(prompt string) string {
 		return false
 	}
 	task := has("任务", "分支", "task", "branch", "issue", "work item", "workitem")
+	// Only remind the agent about the dialog. The agent ranks the options
+	// from the user's goal; a keyword never selects a task type.
+	derived := has("基于", "从当前", "派生", "以当前", "为基线", "based on", "derive", "branch from", "from task") || task && has("从", "基線", "基线", "接着")
+	question := has("怎么创建", "如何创建", "怎么新建", "如何新建", "how to create", "how do i create")
+	newTask := task && !question && (mentionsNewTask(s) || derived && has("新任务", "新分支", "branch from"))
+	research := has("调研", "研究成果", "实验结果", "实验结论", "research", "experiment results")
+	if research && has("吸收", "参考", "基于", "复用", "按照", "采用", "借鉴", "查找", "based on", "use ", "apply ") {
+		if newTask {
+			return taskChoiceHint + researchHint
+		}
+		return researchHint
+	}
 	if task && has("结束", "完结", "收尾", "回收", "归档", "finish", "close", "archive") {
 		return "结束任务先 task close 核对影响和用户选择，提取记忆，核实归档后 task archived 再回收。咨询不执行。"
 	}
-	if (has("基于", "从当前", "派生", "以当前", "为基线", "based on", "derive", "branch from", "from task") || task && has("从", "基線", "基线", "接着")) && has("创建", "新建", "新开", "开个", "开一", "另开", "派生", "再开", "新任务", "新分支", "create", "branch", "new task") {
-		return "派生任务用 task sources 核对来源，task plan 指定 from_task。用户决定基线，不改父任务。"
+	if newTask && derived {
+		return taskChoiceHint + "仅派生开发代码时用 task sources 核对来源，task plan 指定 from_task，不改父任务。"
 	}
 	if has("同步主干", "同步到主干", "更新主干", "合并主干", "同步父任务", "跟进父任务", "更新远端", "rebase", "变基", "merge main", "sync main", "强推", "强制推送", "force push", "force-push", "--force", "push -f") ||
 		has("主分支", "主干", "main", "父分支", "父任务") && has("同步", "拉取", "合进", "并入", "更新到") {
 		return "只咨询不执行。git sync-plan 区分本地 local_base 与远端，task dependency 核对派生范围。多人协作优先 merge，按用户选择。共享变基与强推分别授权，force_with_lease 锁定旧值。"
 	}
+	if newTask {
+		return taskChoiceHint
+	}
 	return ""
+}
+
+// Match the requested object after the verb. “在当前任务创建索引” and
+// “给任务再开一个服务” refer to an existing task.
+func mentionsNewTask(s string) bool {
+	for _, verb := range []string{"创建", "新建", "另建", "建个", "建一", "派生", "新开", "另开", "开个", "开一", "再开", "create ", "new ", "derive "} {
+		if _, rest, ok := strings.Cut(s, verb); ok {
+			if strings.Contains(rest, "任务") || strings.Contains(rest, "分支") || strings.Contains(rest, "task") || strings.Contains(rest, "branch") {
+				return true
+			}
+		}
+	}
+	return false
 }

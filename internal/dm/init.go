@@ -232,9 +232,28 @@ const instructions = `
 
 需要核对当前任务时用 dev-mgmt status brief。查看已有页面先核对 ops entry 和工作树，优先复用开发服务器的热更新。启停默认用 ops route 分派运维，按服务核实运行方式、版本与占用。用户明确授权时可代办本地操作。安装依赖、局部构建和测试可用 dev-mgmt run --service 服务名 -- 程序 参数，特殊工具可用 workspace env。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储及用户指定的外部输出。
 
-新建分支任务由用户决定。先拟英文分支名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。收到 Issue 或 Work Item 时核对归属并弹框确认。已明确基于原任务另建时，用 task sources 定位，task plan 带 from_task，直接确认来源版本。子任务可独立推送，合入前复核依赖。结束任务先用 task close 列范围，弹框选全部、仅本任务或归档保留分支。先提取并回读记忆，核实实际归档后用 task archived 回收。沿用项目已确认的提交规范。缺省用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。 按风险选择验证范围、执行器和证据，核实原生工具的实际结果。只有用户明确提出才轮换会话。
+收到 Issue 或 Work Item 时核对归属并弹框确认。` + taskChoiceHint + `开发分支用英文名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。派生开发任务用 task sources 定位，task plan 带 from_task，确认来源版本。子任务可独立推送，合入前复核依赖。
+
+结束任务先用 task close 列范围，弹框选全部、仅本任务或归档保留分支。先提取并回读记忆，核实实际归档后用 task archived 回收。沿用项目已确认的提交规范。缺省用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。按风险选择验证范围、执行器和证据，核实原生工具的实际结果。只有用户明确提出才轮换会话。
 <!-- /dev-mgmt:workspace -->
 `
+
+// Only exact, unedited workspace templates stay at the project root when
+// relocating a repository. Existing projects may still have the v0.12–0.13 text.
+func (w *workspace) hasSeedInstructions() bool {
+	const previousSize = 2030
+	const previousHash = "eddf3926fd19b93eafab6cfb5c0a5107606f34e173cab8458ea1cec4a8a14dd2"
+	path, err := w.path("AGENTS.md")
+	if err != nil {
+		return false
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || (st.Size() != int64(len(instructions)) && st.Size() != previousSize) {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && (string(data) == instructions || digest(data) == previousHash)
+}
 
 func appendBlock(p, marker, block string) error {
 	b, err := os.ReadFile(p)

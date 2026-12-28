@@ -3,6 +3,7 @@ package dm
 import (
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,9 @@ func TestTaskPlanConfirmation(t *testing.T) {
 	repo["base_choice"] = "latest"
 	s.refused("lead", "task create", a, "获取回执")
 	repo["base_choice"] = "recommended"
+	a["title"] = "用户修改后的名称"
+	s.refused("lead", "task create", a, "PLAN_CHANGED")
+	a["title"] = "产品选型"
 	for _, field := range []string{"branch", "target"} {
 		old := repo[field]
 		repo[field] = "release/product"
@@ -69,13 +73,68 @@ func TestTaskPlanConfirmation(t *testing.T) {
 		t.Fatal("stale plan partially created branches")
 	}
 	fresh := productProposal()
+	fresh["title"] = "选型能力对比"
 	fresh["repositories"].(Object)["api"] = Object{"branch": "feat/product-selection"}
 	s.ok("lead", "task create", s.confirmTask(fresh, id, "writer"))
+	if s.task(id).Title != fresh["title"] {
+		t.Fatal("lost the title confirmed in the new plan")
+	}
 	for _, name := range []string{"web", "api"} {
 		tr := s.task(id).Repos[name]
 		if tr.StartRef != "refs/heads/main" || tr.Branch != "feat/product-selection" || tr.Start != gitTest(t, s.file("repos/"+name), "rev-parse", "main") || gitTest(t, s.tree(id, name), "rev-parse", "HEAD") != tr.Start {
 			t.Fatal("incorrect confirmed branch", tr)
 		}
+	}
+}
+
+func TestNewResearchTask(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web")
+	before := gitTest(t, s.file("repos/web"), "worktree", "list", "--porcelain")
+	s.ok("lead", "issue put", Object{"id": "slow", "title": "选型速度慢", "actual": "每次选型等待很久"})
+	id := s.ok("lead", "task allocate", Object{"confirm": true})["id"].(string)
+	const name = "选型提速方案对比"
+	in := Object{"id": id, "non_code": true, "title": name, "issues": []string{"slow"}, "confirm": true}
+	s.ok("lead", "task create", in)
+	s.ok("lead", "session bind", Object{"session": Object{"id": "writer", "role": "research", "task": id, "title": name}, "confirm": true})
+	s.ok("writer", "research write", Object{"topic": name})
+	record := s.task(id)
+	issue, err := s.workspace("lead").issue("slow")
+	must(t, err)
+	if record.Title != name || len(record.Repos) != 0 || len(issue.Tasks) != 1 || issue.Tasks[0] != id || !exists(s.file("docs/research/"+name+"/调研.md")) {
+		t.Fatal("research task lost the confirmed name, issue link or topic")
+	}
+	if before != gitTest(t, s.file("repos/web"), "worktree", "list", "--porcelain") {
+		t.Fatal("research task changed the checkout")
+	}
+}
+
+func TestResearchReferenceIsIndependentOfGitParent(t *testing.T) {
+	s := lab(t)
+	setupRepos(s, "web")
+	s.ok("lead", "task create", Object{"id": "1001", "title": "选型提速调研", "non_code": true, "confirm": true})
+	s.ok("lead", "research write", Object{"topic": "选型提速调研", "content": "比较分批查询与预加载"})
+	const doc = "docs/research/选型提速调研/调研.md"
+	const result = "artifacts/experiments/选型提速调研/runs/002/results/plan.txt"
+	write(t, s.file(result), "预加载")
+	s.refused("lead", "task plan", deriveInput("1001", "1002", "local"), "来源任务不存在或尚未就绪")
+
+	// A reference can be present at creation or recorded in an existing task.
+	proposal := productProposal()
+	proposal["requirements"] = "参考 " + doc
+	s.bind("dev", "1002")
+	s.ok("lead", "task create", s.confirmTask(proposal, "1002", "dev"))
+	task := s.task("1002")
+	if !strings.Contains(content(t, s.file(meta+"/tasks/1002/requirements.md")), doc) || task.Parent != "" || task.Repos["web"].Base != "main" {
+		t.Fatal("research reference changed the code source")
+	}
+	s.ok("dev", "task progress", Object{"id": task.ID, "revision": task.Rev, "summary": "参考第 2 轮 " + result})
+	current := s.task(task.ID)
+	if !strings.Contains(current.Summary, result) || current.Parent != "" || current.Repos["web"].Start != task.Repos["web"].Start {
+		t.Fatal("adding evidence to an existing task changed the code source")
+	}
+	if content(t, s.file(doc)) != "比较分批查询与预加载" || content(t, s.file(result)) != "预加载" {
+		t.Fatal("reusing research modified the original files")
 	}
 }
 

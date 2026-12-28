@@ -62,9 +62,67 @@ func TestTaskNaturalLanguageHint(t *testing.T) {
 			t.Fatalf("%s: %s", phrase, hint)
 		}
 	}
-	for _, txt := range []string{"基于昨天的结果看看", "结束运行", "工单 #12 很慢", "提交一下", "请创建一个分支"} {
+	for _, txt := range []string{"基于昨天的结果看看", "结束运行", "工单 #12 很慢", "提交一下", "继续上次的开发任务", "怎么创建调研任务"} {
 		if s := taskPrompt(txt); s != "" {
 			t.Fatal(txt, s)
+		}
+	}
+}
+
+func TestTaskChoiceHint(t *testing.T) {
+	s := lab(t)
+	s.setup(nil)
+	w := s.workspace("lead")
+	hint := func(prompt string) string {
+		return w.lifecycle(lifecycleEvent{Event: "UserPromptSubmit", Prompt: prompt, Turn: "turn"})
+	}
+	for _, phrase := range []string{
+		"请创建一个分支", "给我建个任务用于产品选型", "新建开发任务，优化查询",
+		"创建调研任务，比较两套索引方案", "基于产品选型创建新任务", "Create a new research task",
+	} {
+		if got := hint(phrase); !strings.Contains(got, taskChoiceHint) {
+			t.Errorf("missing task dialog reminder for %q: %s", phrase, got)
+		}
+	}
+	for _, phrase := range []string{
+		"只调研一下产品选型", "不要创建任务", "如何新建开发任务", "用户说「创建一个任务」是什么意思",
+		"归到已有任务", "Don't create a new task", "更新一下当前任务", "给任务 1001 再开一套服务", "基于任务 A 怎么创建 B",
+	} {
+		if got := hint(phrase); strings.Contains(got, taskChoiceHint) {
+			t.Errorf("unexpected task dialog reminder for %q: %s", phrase, got)
+		}
+	}
+	if exists(s.file(meta + "/local/task-counter.yaml")) {
+		t.Fatal("checking intent allocated a task")
+	}
+	if !strings.Contains(instructions, taskChoiceHint) {
+		t.Fatal("missing creation guidance in the workspace template")
+	}
+}
+
+func TestResearchReuseHint(t *testing.T) {
+	s := lab(t)
+	s.setup(nil)
+	w := s.workspace("lead")
+	for _, tc := range []struct {
+		prompt string
+		create bool
+	}{
+		{"基于产品选型调研成果创建开发任务", true},
+		{"参考两份调研新建分支", true},
+		{"Create a new development task based on the research", true},
+		{"在当前任务吸收「选型提速」的调研成果", false},
+		{"在当前任务参考调研成果创建索引", false},
+		{"参考已归档的调研任务，不要新建任务", false},
+		{"基于实验结果创建对比图", false},
+		{"查找相关调研", false},
+	} {
+		hint := w.lifecycle(lifecycleEvent{Event: "UserPromptSubmit", Prompt: tc.prompt, Turn: "turn"})
+		if !strings.Contains(hint, researchHint) || strings.Contains(hint, taskChoiceHint) != tc.create {
+			t.Errorf("wrong research or creation hint for %q: %s", tc.prompt, hint)
+		}
+		if strings.Contains(hint, "from_task") || strings.Contains(hint, "task sources") || strings.Contains(hint, "task close") {
+			t.Errorf("research reference triggered a branch or closure hint: %s", hint)
 		}
 	}
 }
