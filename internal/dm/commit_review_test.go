@@ -128,18 +128,11 @@ func TestCommitReviewGroups(t *testing.T) {
 		err    string
 	}{
 		{func(r *commitReview) { r.Scope = "wrong" }, "REVIEW_CHANGED"},
-		{func(r *commitReview) { r.Cleanup = "已检查。" }, "cleanup"},
-		{func(r *commitReview) { r.Split = "single" }, "split"},
-		{func(r *commitReview) { r.Tests = nil }, "spec"},
 		{func(r *commitReview) { r.Tests = []testReview{cases, cases} }, "tests"},
 		{func(r *commitReview) { r.Tests = []testReview{{"more", "case", "reason"}} }, "tests"},
-		{func(r *commitReview) { r.Tests = []testReview{{"spec", "", cases.Evidence}} }, "tests"},
-		{func(r *commitReview) { r.Tests = []testReview{{"spec", cases.Cases, "测试通过"}} }, "tests"},
-		{func(r *commitReview) { r.Remaining = nil }, "1 个"},
 		{func(r *commitReview) { r.Remaining = []reviewGroup{next, next} }, "重复"},
 		{func(r *commitReview) { r.Remaining = []reviewGroup{{"keep", []string{"spec"}, "保留"}} }, "重复"},
 		{func(r *commitReview) { r.Remaining = []reviewGroup{{"drop", []string{"more"}, "清除"}} }, "remaining"},
-		{func(r *commitReview) { r.Remaining = []reviewGroup{{"keep", []string{"more"}, ""}} }, "remaining"},
 		{func(r *commitReview) { r.Remaining = []reviewGroup{{"next", nil, "第二组"}} }, "remaining"},
 	} {
 		r := review
@@ -149,12 +142,12 @@ func TestCommitReviewGroups(t *testing.T) {
 	for _, name := range []string{"unknown", ".env", "src"} {
 		wantError(t, v.validate(review, []string{name}, true), "范围")
 	}
-	wantError(t, v.validate(review, []string{"spec"}, true), "2 个")
+	must(t, v.validate(review, []string{"spec"}, true))
 	review.Remaining = append(review.Remaining, keep)
 	must(t, v.validate(review, []string{"spec"}, true))
 	withoutTests := review
 	withoutTests.Tests = nil
-	wantError(t, v.validate(withoutTests, []string{"spec"}, true), "review.tests")
+	must(t, v.validate(withoutTests, []string{"spec"}, true))
 	v.Changes["spec"].IndexTests = false
 	must(t, v.validate(withoutTests, []string{"spec"}, true))
 	v.Policy.Split = "single"
@@ -185,7 +178,7 @@ func TestCommitSplitAndKeep(t *testing.T) {
 	imp := []string{"importer.py", "test_importer.py"}
 	review := commitReview{Scope: inspect(), Cleanup: "导出路径只保留首行读取，无临时打印和模拟分支", Split: "读取表头及其回归用例一起回退，导入修复独立", Remaining: []reviewGroup{{"next", imp, "导入清理与导出逻辑互不依赖"}, keep}}
 	in := Object{"id": "1", "repo": "web", "title": "feat(export): 读取第一行表头", "body": "保留原列顺序并验证多行输入。", "files": []string{"export.py", "test_export.py"}, "verification": "已核对两行输入，返回值为首行", "review": review}
-	s.refused("dev-1", "git commit", in, "test_export.py")
+	s.ok("dev-1", "git commit", in)
 	review.Tests = []testReview{{"test_export.py", "test_header", "给定两行，检查真实返回值是第一行，能捕获取末行错误"}}
 	in["review"] = review
 	first := s.ok("dev-1", "git commit", in)
@@ -320,7 +313,7 @@ func TestCommitPrecommitFailures(t *testing.T) {
 	in.Files, in.Staged = nil, true
 	in.Review = textCommitReview(t, w, "1", "web", "tests/mock.py", true)
 	_, e = gitCommit(w, in)
-	wantError(t, e, "review.tests")
+	wantError(t, e, "疑似秘密")
 	in.Review.Tests = []testReview{{"tests/mock.py", "mock", "执行 run 并核实返回码，历史模拟值仍需单独检查"}}
 	_, e = gitCommit(w, in)
 	wantError(t, e, "疑似秘密")

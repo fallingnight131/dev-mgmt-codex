@@ -15,25 +15,32 @@ type reviewRef struct {
 		FullName string `json:"full_name"`
 	}
 }
+type pipelineInfo struct {
+	ID     int64
+	SHA    string
+	Status string
+	Web    string `json:"web_url"`
+}
 type apiRecord struct {
-	Number    int
-	IID       int
-	HTML      string `json:"html_url"`
-	Web       string `json:"web_url"`
-	State     string
-	Updated   string `json:"updated_at"`
-	Head      reviewRef
-	Base      reviewRef
-	Merged    bool
-	Draft     bool
-	MergeSHA  string `json:"merge_commit_sha"`
-	SquashSHA string `json:"squash_commit_sha"`
-	SHA       string
-	Source    string `json:"source_branch"`
-	Target    string `json:"target_branch"`
-	SourceID  int64  `json:"source_project_id"`
-	TargetID  int64  `json:"target_project_id"`
-	IsPR      any    `json:"pull_request"`
+	HeadPipeline *pipelineInfo `json:"head_pipeline"`
+	Number       int
+	IID          int
+	HTML         string `json:"html_url"`
+	Web          string `json:"web_url"`
+	State        string
+	Updated      string `json:"updated_at"`
+	Head         reviewRef
+	Base         reviewRef
+	Merged       bool
+	Draft        bool
+	MergeSHA     string `json:"merge_commit_sha"`
+	SquashSHA    string `json:"squash_commit_sha"`
+	SHA          string
+	Source       string `json:"source_branch"`
+	Target       string `json:"target_branch"`
+	SourceID     int64  `json:"source_project_id"`
+	TargetID     int64  `json:"target_project_id"`
+	IsPR         any    `json:"pull_request"`
 }
 
 func (r apiRecord) link() (int, string) {
@@ -45,7 +52,7 @@ func (r apiRecord) link() (int, string) {
 func (f forge) normalize(r apiRecord, tr *taskRepo) (reviewArgs, error) {
 	a := f.request
 	number, link := r.link()
-	if !f.urlMatches(link, "review", number) || a.Number != 0 && a.Number != number || tr.Review != "" && tr.Review != link {
+	if !f.urlMatches(link, "review", number) || a.Number != 0 && a.Number != number {
 		return reviewArgs{}, errors.New("评审编号、项目或 URL 不匹配")
 	}
 	state := r.State
@@ -82,7 +89,14 @@ func (f forge) normalize(r apiRecord, tr *taskRepo) (reviewArgs, error) {
 	if r.Source != tr.Delivery.Source || !reviewTargetOK(tr, r.Target) || r.SHA != tr.Pushed || !objectID(r.SHA) {
 		return reviewArgs{}, errors.New("实际评审分支、目标或源提交已变化")
 	}
-	return reviewArgs{ID: a.ID, Repo: a.Repo, Platform: a.Platform, Source: r.Source, Target: r.Target, URL: link, Head: r.SHA, State: state, Merged: sha, Evidence: "API GET " + link}, nil
+	var pipeline *pipelineRecord
+	if p := r.HeadPipeline; a.Platform == "gitlab" && p != nil && p.ID > 0 && p.SHA == r.SHA && p.Status != "" && safeText(p.Status) == nil {
+		pipeline = &pipelineRecord{ID: strconv.FormatInt(p.ID, 10), Head: p.SHA, Status: p.Status}
+		if u, err := url.Parse(p.Web); err == nil && strings.EqualFold(u.Host, a.Host) && publicLink(p.Web) {
+			pipeline.URL = p.Web
+		}
+	}
+	return reviewArgs{Pipeline: pipeline, ID: a.ID, Repo: a.Repo, Platform: a.Platform, Source: r.Source, Target: r.Target, URL: link, Head: r.SHA, State: state, Merged: sha, Evidence: "API GET " + link}, nil
 }
 func (f forge) reviewRead(path string, num int, tr *taskRepo) (reviewArgs, apiRecord, error) {
 	var r apiRecord
@@ -110,7 +124,16 @@ func (f forge) findOpen(path string, tr *taskRepo) (int, error) {
 		return 0, e
 	}
 	if len(open) > 1 {
-		return 0, errors.New("源分支对应多个请求，请核对后明确指定编号")
+		var matches []apiRecord
+		for _, candidate := range open {
+			if v, e := f.normalize(candidate, tr); e == nil && (f.request.ReviewTarget == "" || v.Target == f.request.ReviewTarget) {
+				matches = append(matches, candidate)
+			}
+		}
+		if len(matches) != 1 || len(open) >= 100 {
+			return 0, errors.New("源分支对应多个请求，请核对后明确指定编号")
+		}
+		open = matches
 	}
 	if len(open) == 0 {
 		return 0, nil
@@ -168,8 +191,8 @@ func (f forge) review(w *workspace, t task) (any, error) {
 		return nil, errors.New("未知评审动作")
 	}
 	num := a.Number
-	if num == 0 && tr.Review != "" {
-		parts := strings.Split(tr.Review, "/")
+	if num == 0 && tr.Review != "" && (a.Action == "read" || tr.ReviewState != "merged" && tr.ReviewState != "closed") {
+		parts := strings.Split(strings.TrimSuffix(tr.Review, "/"), "/")
 		num, _ = strconv.Atoi(parts[len(parts)-1])
 		if num < 1 || !f.urlMatches(tr.Review, "review", num) {
 			return nil, errors.New("请核实已登记链接")
@@ -371,6 +394,7 @@ func (f forge) review(w *workspace, t task) (any, error) {
 	return f.saveReview(w, observed)
 }
 func (f forge) saveReview(w *workspace, r reviewArgs) (any, error) {
+	r.Select = f.request.Number > 0
 	if _, e := recordReview(w, r); e != nil {
 		return r, e
 	}

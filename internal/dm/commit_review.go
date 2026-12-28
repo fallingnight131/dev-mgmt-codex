@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const commitHint = "仅在用户明确要求创建提交时读 dev-mgmt:workspace 的 references/delivery.md。先用 git precommit，审查无用代码、脚本、重复或过时测试和弱断言，按授权清理、验证，按意图拆分并保留对应回归。每组用插件 git commit 预检，历史命中逐项复核，新增误报须用户确认。默认插件提交，已明确授权原生 Git 时按本次范围选 native，交接后由 Agent 提交并用 git commit-record 核验。不要重复索取授权，不自动推送。咨询、引用、否定或只要求推送时不创建提交。"
+const commitHint = "仅明确要求提交时，按范围审查无用实现、临时脚本、重复测试和弱断言，清理并验证，按意图拆分。可用 git precommit 盘点，按授权选原生 Git 或插件，核验身份、暂存和敏感增量。旧交接用 git commit-record 核实，不自动推送。"
 
 // A hint can route a request but cannot authorize a commit. The hook does
 // not run Git, retain the prompt, stage files or change any working copy.
@@ -297,12 +297,6 @@ func (v commitInventory) validate(r commitReview, files []string, staged bool) e
 	if r.Scope != v.Scope {
 		return errors.New("REVIEW_CHANGED 分支、变更或策略已变化，请重新运行 git precommit 并复核分组")
 	}
-	if v.Policy.Cleanup && !reviewDetail(r.Cleanup) {
-		return errors.New("请在 review.cleanup 说明排查、清理或保留哪些实现、脚本和临时改动及依据")
-	}
-	if !reviewDetail(r.Split) {
-		return errors.New("请在 review.split 说明本组如何独立验证或回退，以及合并或拆分的依据")
-	}
 	selected := map[string]bool{}
 	for _, name := range files {
 		f := v.Changes[name]
@@ -313,28 +307,21 @@ func (v commitInventory) validate(r commitReview, files []string, staged bool) e
 	}
 	reviewed := map[string]bool{}
 	for _, item := range r.Tests {
-		if !selected[item.File] || reviewed[item.File] || !reviewDetail(item.Cases) || !reviewDetail(item.Evidence) {
-			return errors.New("review.tests 每个本组测试文件只登记一次，列出用例及其有效断言、重复或失效的判断依据")
+		if !selected[item.File] || reviewed[item.File] {
+			return errors.New("review.tests 只能引用本组文件且每项至多一次")
 		}
 		reviewed[item.File] = true
 	}
 	// An index-only commit can leave a second change at the same path.
 	left := map[string]bool{}
 	for name, f := range v.Changes {
-		needsReview := f.Tests
-		if staged {
-			needsReview = f.IndexTests
-		}
-		if selected[name] && needsReview && !reviewed[name] {
-			return fmt.Errorf("请在 review.tests 逐项审查 %s 的用例、断言与回归价值，误报也应说明依据", name)
-		}
 		if !f.Protected && (!selected[name] || staged && f.Worktree != "") {
 			left[name] = true
 		}
 	}
 	for _, group := range r.Remaining {
-		if group.Action != "keep" && !(group.Action == "next" && v.Policy.Split == "auto") || len(group.Files) == 0 || !reviewDetail(group.Reason) {
-			return errors.New("review.remaining 需按意图区分后续提交 next 或原样保留 keep，填写文件及原因，single 策略仅允许 keep")
+		if group.Action != "keep" && !(group.Action == "next" && v.Policy.Split == "auto") || len(group.Files) == 0 {
+			return errors.New("review.remaining 需按意图区分后续提交 next 或原样保留 keep，single 策略仅允许 keep")
 		}
 		for _, name := range group.Files {
 			if !left[name] {
@@ -343,8 +330,42 @@ func (v commitInventory) validate(r commitReview, files []string, staged bool) e
 			delete(left, name)
 		}
 	}
-	if len(left) > 0 {
-		return fmt.Errorf("review.remaining 还需说明 %d 个剩余路径如何处理，包括同一文件未暂存的部分", len(left))
-	}
 	return nil
+}
+
+// The detailed inventory is optional. This cheap path reports what will
+// remain without rereading unrelated worktree contents for every group.
+func (g git) pendingChanges() (commitInventory, error) {
+	v := commitInventory{Changes: map[string]*commitChange{}}
+	raw, e := g.run("status", "--porcelain=v1", "--untracked-files=all", "--no-renames", "-z")
+	if e != nil {
+		return v, e
+	}
+	for _, line := range paths(raw) {
+		if len(line) < 4 || line[2] != ' ' {
+			return v, errors.New("无法识别 Git 变更范围")
+		}
+		c := v.entry(line[3:])
+		if line[0] != ' ' && line[0] != '?' {
+			c.Index = line[:1]
+		}
+		if line[1] != ' ' {
+			c.Worktree = line[1:2]
+		}
+	}
+	return v, safeObject(v.Changes)
+}
+
+func (v commitInventory) remaining(files []string, staged bool) []string {
+	selected := map[string]bool{}
+	for _, name := range files {
+		selected[name] = true
+	}
+	left := []string{}
+	for _, name := range keys(v.Changes) {
+		if f := v.Changes[name]; !f.Protected && (!selected[name] || staged && f.Worktree != "") {
+			left = append(left, name)
+		}
+	}
+	return left
 }

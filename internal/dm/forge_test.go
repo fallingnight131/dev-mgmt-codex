@@ -140,9 +140,7 @@ func (m *forgeMock) call(method, path string, payload any, dst any) error {
 func TestForge(t *testing.T) {
 	for _, kind := range []string{"github", "gitlab"} {
 		t.Run(kind, func(t *testing.T) {
-			s := lab(t)
-			setupRepos(s, "web")
-			s.create("1", "web")
+			s, _, _ := remoteSandbox(t)
 			w, e := openWorkspace(s.dir, "lead")
 			must(t, e)
 			task, e := w.task("1")

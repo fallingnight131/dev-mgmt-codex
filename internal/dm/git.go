@@ -3,6 +3,8 @@ package dm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,16 +21,18 @@ import (
 type gitOutput func(*exec.Cmd) ([]byte, error)
 
 type git struct {
+	external   func(func() error) error
 	dir, index string
 	who        *identity
 	output     gitOutput
+	reviews    *reviewedMatches
 }
 
 func at(p string) git                 { return git{dir: p, output: (*exec.Cmd).Output} }
-func (w *workspace) git(p string) git { return git{dir: p, output: w.gitOutput} }
+func (w *workspace) git(p string) git { return git{dir: p, output: w.gitOutput, external: w.external} }
 
 // A linked checkout shares the process runner, never an alternate index or author.
-func (g git) checkoutAt(p string) git  { return git{dir: p, output: g.output} }
+func (g git) checkoutAt(p string) git  { return git{dir: p, output: g.output, external: g.external} }
 func (g git) as(who identity) git      { g.who = &who; return g }
 func (g git) withIndex(idx string) git { g.index = idx; return g }
 
@@ -72,30 +76,33 @@ func protected(name string) bool {
 	}
 	return false
 }
-func inspectContent(path string) error {
+func inspectContent(path string) error { _, err := inspectAndHash(path); return err }
+func inspectAndHash(path string) (string, error) {
 	st, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !st.Mode().IsRegular() {
-		return fmt.Errorf("不是普通文件 %s", path)
+		return "", fmt.Errorf("不是普通文件 %s", path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer f.Close()
+	hash := sha256.New()
+	reader := io.TeeReader(f, hash)
 	b := make([]byte, 128*1024+512)
 	for left := 0; ; {
-		n, err := f.Read(b[left:])
+		n, err := reader.Read(b[left:])
 		if secret.Match(b[:left+n]) {
-			return fmt.Errorf("疑似敏感文件，请脱敏或从范围中排除 %s", path)
+			return "", fmt.Errorf("疑似敏感文件，请脱敏或从范围中排除 %s", path)
 		}
 		if errors.Is(err, io.EOF) {
-			return nil
+			return hex.EncodeToString(hash.Sum(nil)), nil
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		total := left + n
 		left = min(total, 512)
@@ -112,12 +119,12 @@ func gitEnv() []string {
 		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_NAMESPACE", "GIT_OBJECT_DIRECTORY",
 			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
 			"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-			"GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GCM_INTERACTIVE", "LC_ALL", "GIT_MERGE_AUTOEDIT", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS":
+			"GIT_NO_LAZY_FETCH", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE", "GIT_EDITOR", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GCM_INTERACTIVE", "LC_ALL", "GIT_MERGE_AUTOEDIT", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS":
 			continue
 		}
 		env = append(env, entry)
 	}
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true", "GIT_OPTIONAL_LOCKS=0", "GIT_MERGE_AUTOEDIT=no", "LC_ALL=C")
+	return append(env, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true", "GIT_OPTIONAL_LOCKS=0", "GIT_MERGE_AUTOEDIT=no", "LC_ALL=C")
 }
 func (g git) exec(input []byte, args ...string) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -144,7 +151,13 @@ func (g git) exec(input []byte, args ...string) ([]byte, int, error) {
 	cmd.Stdin = bytes.NewReader(input)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	out, err := g.output(cmd)
+	var out []byte
+	var err error
+	if g.external != nil && slices.Contains([]string{"ls-remote", "push", "fetch"}, args[0]) {
+		err = g.external(func() error { var e error; out, e = g.output(cmd); return e })
+	} else {
+		out, err = g.output(cmd)
+	}
 	if err != nil {
 		code := -1
 		if cmd.ProcessState != nil {

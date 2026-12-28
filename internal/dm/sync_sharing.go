@@ -86,7 +86,7 @@ func (p syncPlan) preferReplay() bool {
 }
 
 func (p syncPlan) checkpoint() bool {
-	return p.Mode != "baseline" || p.Shared && (p.Action == "merge" || p.Action == "rebase")
+	return p.LocalBase != "" || p.Mode != "baseline" || p.Shared && (p.Action == "merge" || p.Action == "rebase")
 }
 
 // A local rewrite records what it replaced. It never grants push authority.
@@ -142,6 +142,11 @@ func (p *syncPlan) planRewrite(g git, tr *taskRepo) error {
 }
 
 func (w *workspace) authorizeRewrite(t task, g git, p syncPlan, in syncArgs) error {
+	if p.LocalBase != "" && in.Strategy == "rebase" && in.Plan != "" {
+		// Explicitly requested local history only. Future publication is a
+		// separate operation including fresh remote and downstream checks.
+		return nil
+	}
 	if in.Plan == "" || !in.RewriteAuthorized {
 		return errors.New("REWRITE_AUTHORIZATION_REQUIRED 请先确认本次共享分支变基计划，不包含强推授权")
 	}
@@ -152,7 +157,7 @@ func (w *workspace) authorizeRewrite(t task, g git, p syncPlan, in syncArgs) err
 		return errors.New("COORDINATION_REQUIRED 请先确认已与协作者或已共享的下游任务协调")
 	}
 	scope := p.Rewrite
-	if scope.Expected == "" {
+	if p.LocalBase != "" || scope.Expected == "" {
 		return nil
 	}
 	if err := w.checkBinding(t, p.Repo, g); err != nil {

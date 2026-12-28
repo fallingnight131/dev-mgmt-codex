@@ -8,6 +8,7 @@ import (
 )
 
 type pushArgs struct {
+	Recreate           bool   `json:"recreate,omitempty"`
 	ForceWithLease     string `json:"force_with_lease,omitempty"`
 	ImpactAcknowledged bool   `json:"impact_acknowledged,omitempty"`
 	Coordinated        bool   `json:"coordinated,omitempty"`
@@ -117,8 +118,16 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 			result["lease"] = lease
 		}
 	}
-	if (tr.Pushed != "" || tr.Rewrite != nil) && before == "" {
-		return result, errors.New("登记的远端分支已被删除，停止重建")
+	missing := (tr.Pushed != "" || tr.Rewrite != nil) && before == ""
+	if missing && !in.Recreate {
+		result["recreate_required"] = true
+		return result, errors.New("登记的远端分支已被删除，停止重建。明确允许重建该源分支后再用 recreate 预演")
+	}
+	if in.Recreate && !missing {
+		return result, errors.New("REMOTE_CHANGED 源分支无需重建，请重新核实")
+	}
+	if missing {
+		result["recreate"] = d.Source
 	}
 	if in.ForceWithLease != "" && lease == nil {
 		return result, errors.New("无需或不允许强推，请重新核实普通推送计划")
@@ -168,6 +177,11 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 	if result["inherited_commits"] != nil && !in.IncludeInherited {
 		return result, errors.New("INHERITED_COMMITS 首次发布的来源提交须另行确认 include_inherited")
 	}
+	if tr.Pushed != head {
+		if e = w.archivePointer(t.ID, in.Repo, tr); e != nil {
+			return result, e
+		}
+	}
 	if before != head {
 		push := []string{"push", "--no-follow-tags", "--recurse-submodules=no", "--porcelain"}
 		ref := "refs/heads/" + d.Source
@@ -176,6 +190,9 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 				return result, e
 			}
 			push = append(push, "--force-with-lease="+ref+":"+before)
+		} else if before == "" {
+			// A concurrently recreated branch is not ours, even when it could fast-forward.
+			push = append(push, "--force-with-lease="+ref+":")
 		}
 		if _, e = g.run(append(push, d.PushRemote, head+":"+ref)...); e != nil {
 			return result, e
@@ -185,12 +202,21 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 	if e != nil || updated[d.Source] != head {
 		return result, errors.New("未能核实推送回执，先查询远端，不要盲目重试")
 	}
+	return w.recordPushFact(t, in.Repo, g, head, result)
+}
+
+func (w *workspace) recordPushFact(t task, repo string, g git, head string, result Object) (any, error) {
+	tr := t.Repos[repo]
+	var e error
 	if tr.Pushed != head {
+		if tr.Merged != "" || tr.ReviewState == "merged" || tr.ReviewState == "closed" {
+			tr.Review, tr.ReviewState, tr.ReviewHead, tr.ReviewTarget = "", "", "", ""
+		}
 		tr.Merged = ""
 	}
 	if tr.Rewrite != nil {
 		result["rewrite"] = tr.Rewrite
-		if e = w.refreshSource(g, in.Repo, tr, head); e != nil {
+		if e = w.refreshSource(g, repo, tr, head); e != nil {
 			return result, e
 		}
 		tr.Rewrite = nil
@@ -200,20 +226,23 @@ func gitPush(w *workspace, in pushArgs) (any, error) {
 		return result, e
 	}
 	result["verified"] = head
-	return result, w.save("tasks/"+t.ID+"/push/"+in.Repo+"/"+head+".yaml", result)
+	return result, w.save("tasks/"+t.ID+"/push/"+repo+"/"+head+".yaml", result)
 }
 
 type reviewArgs struct {
-	ID       string `json:"id"`
-	Repo     string `json:"repo"`
-	Platform string `json:"platform"`
-	Source   string `json:"source_branch"`
-	Target   string `json:"target_branch"`
-	URL      string `json:"url"`
-	Head     string `json:"head"`
-	State    string `json:"state"`
-	Merged   string `json:"merge_commit"`
-	Evidence string `json:"evidence"`
+	Select        bool            `json:"select,omitempty" yaml:"-"`
+	SourceProject string          `json:"source_project,omitempty" yaml:"source_project,omitempty"`
+	Pipeline      *pipelineRecord `json:"pipeline,omitempty" yaml:"pipeline,omitempty"`
+	ID            string          `json:"id"`
+	Repo          string          `json:"repo"`
+	Platform      string          `json:"platform"`
+	Source        string          `json:"source_branch"`
+	Target        string          `json:"target_branch"`
+	URL           string          `json:"url"`
+	Head          string          `json:"head"`
+	State         string          `json:"state"`
+	Merged        string          `json:"merge_commit"`
+	Evidence      string          `json:"evidence"`
 }
 
 // A paused or retired task no longer has a checkout. Its matching remote
@@ -236,7 +265,8 @@ func reviewTargetOK(tr *taskRepo, target string) bool {
 
 // Network publishing belongs to the authorized GitHub or GitLab client.
 // This command only records a matching, already observed platform receipt.
-func recordReview(w *workspace, in reviewArgs) (any, error) {
+func recordReview(w *workspace, in reviewArgs) (any, error) { return checkReview(w, in, true) }
+func checkReview(w *workspace, in reviewArgs, write bool) (any, error) {
 	t, e := w.task(in.ID)
 	if e != nil {
 		return nil, e
@@ -244,7 +274,7 @@ func recordReview(w *workspace, in reviewArgs) (any, error) {
 	if e = w.taskRole(t, "primary"); e != nil {
 		return nil, e
 	}
-	g, offline, e := w.reviewRepo(t, in.Repo)
+	g, _, e := w.reviewRepo(t, in.Repo)
 	if e != nil {
 		return nil, e
 	}
@@ -259,33 +289,39 @@ func recordReview(w *workspace, in reviewArgs) (any, error) {
 	if !slices.Contains([]string{"open", "closed", "merged", "draft"}, in.State) {
 		return nil, errors.New("未知评审状态")
 	}
-	if tr.Review != "" && tr.Review != in.URL {
-		return nil, errors.New("已有关联请求，先核对原链接")
-	}
 	if in.State == "merged" {
 		if !objectID(in.Merged) || in.Target != d.Target {
 			return nil, errors.New("需要平台的完整合入提交 ID")
 		}
-		tr.Merged = in.Merged
+	} else if in.Merged != "" {
+		return nil, errors.New("未合入的评审不能携带合入凭证")
 	}
-	if !offline {
-		if head, e := g.rev("HEAD"); e != nil || head != tr.Pushed {
-			return nil, errors.New("当前分支还有尚未交付的提交")
-		}
-	}
-	if tr.Merged != "" && in.State != "merged" {
-		return nil, errors.New("已有合入凭证，不能降级评审状态")
-	}
-	tr.ReviewTarget, tr.ReviewState, tr.ReviewHead = in.Target, in.State, in.Head
-	tr.Review = in.URL
-	if e = w.save("tasks/"+t.ID+"/reviews/"+in.Repo+"/"+token()+".yaml", in); e != nil {
+	key, e := in.reviewKey(g, tr)
+	if e != nil {
 		return nil, e
 	}
-	if e = t.save(w); e != nil {
-		return t, e
+	same := strings.TrimRight(tr.Review, "/") == strings.TrimRight(in.URL, "/")
+	if tr.Review != "" && !same && !in.Select && tr.ReviewState != "closed" && tr.ReviewState != "merged" {
+		return nil, errors.New("仍有活动请求，请核对原链接并明确选择编号")
 	}
-	return t, nil
+	if same && tr.Merged != "" && (in.State != "merged" || tr.Merged != in.Merged) {
+		return nil, errors.New("已有合入凭证，不能降级评审状态或替换合入提交")
+	}
+	if !write {
+		return Object{"key": key, "head": in.Head, "observed": in, "current": tr.Review, "current_matches": same && tr.ReviewHead == in.Head && tr.ReviewState == in.State && tr.ReviewTarget == in.Target && tr.Merged == in.Merged}, nil
+	}
+	if e = w.observeReview(in, key, tr); e != nil {
+		return nil, e
+	}
+	// The receipt concerns its pushed SHA, even if work continued in the IDE.
+	if same && tr.ReviewTarget == in.Target && tr.ReviewState == in.State && tr.ReviewHead == in.Head && tr.Merged == in.Merged {
+		return t, nil
+	}
+	tr.ReviewTarget, tr.ReviewState, tr.ReviewHead = in.Target, in.State, in.Head
+	tr.Review, tr.Merged = in.URL, in.Merged
+	return t, t.save(w)
 }
+
 func objectID(s string) bool {
 	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
 }

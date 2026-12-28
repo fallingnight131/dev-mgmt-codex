@@ -5,7 +5,7 @@ git:
 commit:
   language: user
   format: conventional
-  require_body: true
+  require_body: false
   trigger: user
   cleanup_before_commit: true
   verify_before_commit: true

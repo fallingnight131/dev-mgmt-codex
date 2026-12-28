@@ -196,13 +196,13 @@ func TestSyncAppliedButNotVerified(t *testing.T) {
 			case "receipt":
 				v = rejectRecord(t, w, "/sync/web/", 1)
 			case "snapshot":
-				v = rejectRecord(t, w, "changes.yaml", 1)
+				v = w
 			}
 			got, e := gitSync(v, in)
 			if which == "snapshot" {
 				must(t, e)
-				if got.(Object)["snapshot_error"] == nil || got.(Object)["action"] != "ff-only" {
-					t.Fatal("missed snapshot warning")
+				if got.(Object)["snapshot_error"] != nil || got.(Object)["snapshot"] != nil || got.(Object)["action"] != "ff-only" {
+					t.Fatal("unexpected preview generation")
 				}
 			} else {
 				wantError(t, e, "")

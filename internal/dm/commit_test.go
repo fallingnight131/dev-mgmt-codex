@@ -39,9 +39,9 @@ func TestCommit(t *testing.T) {
 	write(t, filepath.Join(dir, "new.txt"), "new")
 	in := Object{"id": "1", "repo": "web", "files": []string{"main.txt"}, "title": "feat(app): 测试", "body": "测试部分暂存", "verification": "已检查"}
 	w := s.workspace("dev-1")
-	s.refused("dev-1", "git commit", in, "PRECOMMIT_REQUIRED")
+	s.refused("dev-1", "git commit", in, "部分暂存")
 	in["review"] = textCommitReview(t, w, "1", "web", "main.txt", false)
-	s.refused("dev-1", "git commit", in, "具体验证")
+	s.refused("dev-1", "git commit", in, "部分暂存")
 	in["verification"] = "已对照索引和工作树中的文本差异"
 	s.refused("dev-1", "git commit", in, "部分暂存")
 	in["files"] = []string{"new.txt"}

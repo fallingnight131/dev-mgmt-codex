@@ -61,47 +61,31 @@ func (w *workspace) writer(id, repo, once string) (task, git, error) {
 	return t, g.as(who), nil
 }
 func (g git) intendedFiles(head string, scan *commitScan) ([]string, string, error) {
-	changed, e := g.run("diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff")
-	if e != nil {
-		return nil, "", e
-	}
-	names := paths(changed)
-	if len(names) == 0 {
-		return nil, "", errors.New("没有可提交改动")
-	}
-	for _, name := range names {
-		if protected(name) {
-			return nil, "", fmt.Errorf("请排除本机或敏感文件 %s", name)
-		}
-		if _, e := within(g.dir, name); e != nil {
-			return nil, "", e
-		}
-		info, e := g.run("ls-files", "--stage", "-z", "--", name)
-		if e != nil {
-			return nil, "", e
-		}
-		if info == "" {
-			continue
-		}
-		if !strings.HasPrefix(info, "100644 ") && !strings.HasPrefix(info, "100755 ") {
-			return nil, "", errors.New("特殊 Git 文件需要单独检查")
-		}
-		blob, _, e := g.exec(nil, "cat-file", "blob", ":"+name)
-		if e != nil {
-			return nil, "", e
-		}
-		if e = scan.inspect(g, name, blob); e != nil {
-			return nil, "", e
-		}
-	}
 	current, e := g.rev("HEAD")
 	if e != nil || current != head {
 		return nil, "", errors.New("分支已变化")
 	}
 	tree, e := g.run("write-tree")
-	return names, tree, e
+	if e != nil {
+		return nil, "", e
+	}
+	files, e := g.scanTree(head, tree, scan)
+	return files, tree, e
+}
+
+// inspectCommit verifies the exact candidate tree without preparing a
+// handoff, running commit or writing a receipt. It also works before the
+// message has been chosen.
+func inspectCommit(w *workspace, in commitArgs) (any, error) {
+	if in.Confirm || in.Plan != "" || in.NativeAuthorized || in.Executor != "" {
+		return nil, errors.New("只读检查不接受执行参数")
+	}
+	return commitCandidate(w, in, true)
 }
 func gitCommit(w *workspace, in commitArgs) (any, error) {
+	return commitCandidate(w, in, false)
+}
+func commitCandidate(w *workspace, in commitArgs, inspect bool) (any, error) {
 	t, g, e := w.writer(in.ID, in.Repo, in.Identity)
 	if e != nil {
 		return nil, e
@@ -132,30 +116,32 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 	if v, ok := r.Overrides["commit"]["format"].(string); ok {
 		format = v
 	}
-	if strings.TrimSpace(in.Title) == "" || strings.ContainsAny(in.Title, "\r\n") || format == "conventional" && !conventional.MatchString(in.Title) || body && strings.TrimSpace(in.Body) == "" {
+	if !inspect && (strings.TrimSpace(in.Title) == "" || strings.ContainsAny(in.Title, "\r\n") || format == "conventional" && !conventional.MatchString(in.Title) || body && strings.TrimSpace(in.Body) == "") {
 		return nil, errors.New("请核对提交格式、标题与正文")
 	}
-	if strings.HasPrefix(strings.ToLower(lang), "zh") && (!chinese.MatchString(in.Title) || strings.TrimSpace(in.Body) != "" && !chinese.MatchString(in.Body)) {
+	if !inspect && strings.HasPrefix(strings.ToLower(lang), "zh") && (!chinese.MatchString(in.Title) || strings.TrimSpace(in.Body) != "" && !chinese.MatchString(in.Body)) {
 		return nil, errors.New("当前提交语言为中文")
 	}
 	policy, e := w.commitChecks(r)
 	if e != nil {
 		return nil, e
 	}
-	if in.Review.Scope == "" {
-		return nil, errors.New("PRECOMMIT_REQUIRED 请先运行 git precommit，检查无用改动、逐项审查测试并按意图规划提交，传入 review")
-	}
-	if safeObject(in) != nil || policy.Verify && !reviewDetail(in.Verification) {
-		return nil, errors.New("请提供脱敏的提交信息与具体验证项目、结果或未验证原因")
+	if safeObject(in) != nil {
+		return nil, errors.New("请提供脱敏的提交信息")
 	}
 	head, e := g.rev("HEAD")
 	if e != nil {
 		return nil, e
 	}
-	// Require the semantic review before preparing an index or inspecting
-	// candidate blobs. A secret warning must not replace the test review.
 	branch := t.Repos[in.Repo].Branch
-	v, e := g.commitInventory(precommitArgs{in.ID, in.Repo}, head, branch, policy)
+	var v commitInventory
+	if in.Review.Scope != "" {
+		// A v0.11 caller explicitly supplied a full-inventory consistency check.
+		v, e = g.commitInventory(precommitArgs{in.ID, in.Repo}, head, branch, policy)
+	} else {
+		v, e = g.pendingChanges()
+		v.Policy = policy
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -215,31 +201,16 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 		if _, _, e = temp.exec(list, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); e != nil {
 			return nil, e
 		}
-		// A selected file with a partially staged change is ambiguous. Do
-		// not discard the staged-only content when committing whole files.
-		for _, name := range in.Files {
-			staged, e := g.run("ls-files", "--stage", "-z", "--", name)
-			if e != nil {
-				return nil, e
-			}
-			target, e := temp.run("ls-files", "--stage", "-z", "--", name)
-			if e != nil {
-				return nil, e
-			}
-			if staged != target {
-				diff, e := g.run("diff", "--cached", "--no-renames", "--name-only", "-z", "--", name)
-				if e != nil {
-					return nil, e
-				}
-				if diff != "" {
-					return nil, fmt.Errorf("%s 存在部分暂存，请先采用 staged 范围或单独核对", name)
-				}
-			}
-		}
+
 	}
 	files, tree, e := temp.intendedFiles(head, scan)
 	if e != nil {
 		return nil, e
+	}
+	if !in.Staged {
+		if e = g.protectPartial(head, originalIndex, tree, files); e != nil {
+			return nil, e
+		}
 	}
 	if in.Staged && tree != originalIndex {
 		return nil, errors.New("REVIEW_CHANGED 暂存区在检查期间变化，请重新核对")
@@ -257,11 +228,21 @@ func gitCommit(w *workspace, in commitArgs) (any, error) {
 		Tree: tree, Identity: *g.who, Language: lang, Files: files, Policy: policy, Findings: scan.findings,
 	}
 	result := p.report()
+	result["remaining"] = v.remaining(files, in.Staged)
+	if inspect {
+		delete(result, "plan")
+		delete(result, "executor")
+		result["action"] = "checked"
+		return result, nil
+	}
 	if !in.Confirm {
 		return result, nil
 	}
 	if result["plan"] != in.Plan {
 		return result, errors.New("PLAN_CHANGED 请重新审查提交范围和身份")
+	}
+	if err := scan.remember(g, in.Review.Secrets); err != nil {
+		return result, err
 	}
 	if in.Executor == "native" {
 		return p.handoff(w, g, result)
@@ -341,11 +322,6 @@ func (p commitPlan) record(w *workspace, t task, g git, sha string, result Objec
 	}
 	if e = w.save("tasks/"+t.ID+"/commits/"+in.Repo+"/"+sha+".yaml", result); e != nil {
 		return result, e
-	}
-	if snap, e := w.snapshotTask(t); e == nil {
-		result["snapshot"] = snap
-	} else {
-		result["snapshot_error"] = scrub([]byte(e.Error()))
 	}
 	return result, nil
 }

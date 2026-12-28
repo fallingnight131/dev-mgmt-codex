@@ -6,6 +6,9 @@ import (
 )
 
 type syncPlan struct {
+	LocalBase     string        `json:"local_base,omitempty" yaml:"local_base,omitempty"`
+	Graph         *replayGraph  `json:"graph,omitempty" yaml:"graph,omitempty"`
+	PublishRisk   string        `json:"publish_risk,omitempty" yaml:"publish_risk,omitempty"`
 	ID            string        `json:"id" yaml:"id"`
 	Repo          string        `json:"repo" yaml:"repo"`
 	Branch        string        `json:"branch" yaml:"branch"`
@@ -128,7 +131,12 @@ func (w *workspace) planSync(t task, in syncArgs, g git) (syncPlan, error) {
 	if e != nil {
 		return p, e
 	}
-	if in.ParentVersion == "" {
+	if in.LocalBase != "" {
+		if in.ParentVersion != "" {
+			return p, errors.New("请选择本地基线或父版本之一")
+		}
+		p.LocalBase = in.LocalBase
+	} else if in.ParentVersion == "" {
 		p.FetchBase = tr.Base
 		if tr.Origin != nil {
 			p.FetchBase = tr.formalName(r)
@@ -232,7 +240,9 @@ func (p *syncPlan) choose(g git, tr *taskRepo, in syncArgs) error {
 				p.Reason = "单人维护，按项目策略同步，改写已共享历史须另行确认"
 			}
 		}
-		if p.Action == "rebase" && p.Collaboration != "solo" && p.Collaboration != "team" {
+		if p.LocalBase != "" && p.Action == "rebase" {
+			p.PublishRisk = "仅在本地改写。未查询远端，若发布需另行核实协作情况、旧提交和安全强推授权"
+		} else if p.Action == "rebase" && p.Collaboration != "solo" && p.Collaboration != "team" {
 			return errors.New("SHARED_BRANCH 请核实分支由单人还是多人维护，选择 collaboration=solo 或 team 后再规划 rebase，也可选择 merge")
 		}
 	}
@@ -264,7 +274,12 @@ func (p *syncPlan) choose(g git, tr *taskRepo, in syncArgs) error {
 		if err != nil {
 			return err
 		}
-		if merges != "" {
+		if merges != "" && p.LocalBase != "" && in.Strategy == "rebase" {
+			if p.Rewritten {
+				return errors.New("合并提交跨越已改写的来源边界，无法证明重放范围，请先比对实际增量")
+			}
+			p.Graph = &replayGraph{}
+		} else if merges != "" {
 			if in.Strategy == "rebase" || p.Mode == "parent" && p.Replay != "" {
 				return errors.New("重放范围含合并提交，请保留历史或先核对实际增量")
 			}

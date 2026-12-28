@@ -29,8 +29,10 @@ const meta = ".dev-mgmt"
 var defaults []byte
 
 type workspace struct {
-	Root, Actor string
-	Config      config
+	isolatedCheckout bool
+	external         func(func() error) error
+	Root, Actor      string
+	Config           config
 	// Keep external effects local to each CLI invocation and its checkouts.
 	gitOutput  gitOutput
 	saveRecord func(string, any) error

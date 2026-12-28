@@ -88,10 +88,7 @@ func (g git) selectedSources(head string, excluded, selected []string) (map[stri
 			state[name] = "deleted"
 			continue
 		}
-		if err := inspectContent(p); err != nil {
-			return nil, nil, err
-		}
-		h, e := sumFile(p)
+		h, e := g.checkedSource(head, name, p)
 		if e != nil {
 			return nil, nil, e
 		}

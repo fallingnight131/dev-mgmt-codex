@@ -31,6 +31,8 @@ type commitScan struct {
 	head, group string
 	findings    []secretFinding
 	seen        map[string]bool
+	reuse       map[string]string
+	known       map[string]bool
 }
 
 func newCommitScan(head string, in commitArgs, files []string) *commitScan {
@@ -92,6 +94,18 @@ func (s *commitScan) inspect(g git, name string, data []byte) error {
 			matchingLines(old, func(key matchLine, _ int, _ []byte) { before[key]++ })
 		}
 	}
+	if s.reuse == nil {
+		s.reuse = map[string]string{}
+		s.known = map[string]bool{}
+	}
+	known, e := g.reviews.load()
+	if e != nil {
+		return e
+	}
+	counts := map[matchLine]int{}
+	matchingLines(data, func(key matchLine, _ int, _ []byte) { counts[key]++ })
+	ordinal := map[matchLine]int{}
+	blobHash := ""
 	binary := bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
 	matchingLines(data, func(key matchLine, line int, matched []byte) {
 		f := secretFinding{File: name, Line: line, Kind: "assignment", Status: "added"}
@@ -111,6 +125,21 @@ func (s *commitScan) inspect(g git, name string, data []byte) error {
 		// Raw worktree bytes and Git's clean-filtered blob usually agree.
 		if !s.seen[f.ID] {
 			s.seen[f.ID] = true
+			ordinal[key]++
+			if f.Status != "blocked" {
+				// Approval follows the exact pattern and occurrence, not a line
+				// number, filename glob or a token-shaped substring alone.
+				scope := []any{secret.String(), name, key.hash, key.column, counts[key], ordinal[key], f.Status}
+				if f.Status == "added" {
+					if blobHash == "" {
+						blobHash = digest(data)
+					}
+					scope = append(scope, s.head, blobHash)
+				}
+				k := fingerprint(scope)
+				s.reuse[f.ID] = k
+				s.known[f.ID] = known[k]
+			}
 			s.findings = append(s.findings, f)
 		}
 	})
@@ -147,6 +176,9 @@ func (s *commitScan) check(decisions []secretDecision, final bool) error {
 	}
 	for _, f := range s.findings {
 		d, ok := reviews[f.ID]
+		if !ok && s.known[f.ID] {
+			continue
+		}
 		if !ok {
 			return errors.New("SECRET_REVIEW_REQUIRED 请逐项核对疑似秘密的来源与基线，不得改写夹具规避检查")
 		}

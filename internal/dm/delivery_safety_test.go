@@ -143,12 +143,32 @@ func TestPushLostReceipt(t *testing.T) {
 	if gitTest(t, remote, "for-each-ref", "refs/heads/feat") != "" {
 		t.Fatal("silently recreated source")
 	}
+	in.Recreate = true
+	plan, e = gitPush(w, in)
+	must(t, e)
+	in.Confirm = true
+	in.Plan = plan.(Object)["plan"].(string)
+	observe = *w
+	observe.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
+		if gitArgs(cmd)[0] == "push" {
+			gitTest(t, remote, "update-ref", "refs/heads/feat/1", head)
+		}
+		return w.gitOutput(cmd)
+	}
+	_, e = gitPush(&observe, in)
+	wantError(t, e, "")
+	if gitTest(t, remote, "rev-parse", "feat/1") != head {
+		t.Fatal("lost concurrently recreated source")
+	}
+	_, e = gitPush(w, in)
+	wantError(t, e, "REMOTE_CHANGED")
+	gitTest(t, remote, "update-ref", "-d", "refs/heads/feat/1", head)
+	_, e = gitPush(w, in)
+	must(t, e)
 }
 
 func TestReviewReceipts(t *testing.T) {
-	s := lab(t)
-	setupRepos(s, "web")
-	s.create("1", "web")
+	s, _, _ := remoteSandbox(t)
 	w := s.workspace("lead")
 	item := s.task("1")
 	tr := item.Repos["web"]
@@ -189,5 +209,8 @@ func TestReviewReceipts(t *testing.T) {
 	}
 	changeCommit(t, s.tree("1", "web"), "new", "untested")
 	_, e = recordReview(w, in)
-	wantError(t, e, "尚未交付")
+	must(t, e)
+	if s.task("1").Repos["web"].ReviewHead != in.Head {
+		t.Fatal("receipt drifted to a newer commit")
+	}
 }

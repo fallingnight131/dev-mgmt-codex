@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -38,7 +37,7 @@ func TestCommitRefusals(t *testing.T) {
 	in.Review = textCommitReview(t, w, in.ID, in.Repo, "main.txt", false)
 	for _, bad := range []func(*commitArgs){
 		func(a *commitArgs) { a.Staged = true }, func(a *commitArgs) { a.Title = "invalid" },
-		func(a *commitArgs) { a.Title, a.Language = "fix(web): English", "zh-CN" }, func(a *commitArgs) { a.Verification = "" },
+		func(a *commitArgs) { a.Title, a.Language = "fix(web): English", "zh-CN" },
 		func(a *commitArgs) { a.Files = []string{"../outside"} }, func(a *commitArgs) { a.Files = []string{"unsafe.txt"} },
 		func(a *commitArgs) { a.Files = []string{"main.txt", "main.txt"} }, func(a *commitArgs) { a.Files = []string{"missing"} },
 	} {
@@ -66,7 +65,7 @@ func TestCommitRefusals(t *testing.T) {
 		prefix []string
 	}{
 		{1, []string{"rev-parse", "--quiet"}}, {1, []string{"write-tree"}}, {1, []string{"read-tree"}},
-		{1, []string{"ls-files", "--stage"}}, {2, []string{"ls-files", "--stage"}}, {1, []string{"diff", "--cached"}},
+		{1, []string{"diff", "--raw"}}, {2, []string{"diff", "--raw"}}, {1, []string{"cat-file", "blob"}},
 	} {
 		_, e = gitCommit(rejectGit(t, w, tc.n, tc.prefix...), in)
 		wantError(t, e, errInterrupted.Error())
@@ -107,7 +106,7 @@ func TestReviewStagedObjects(t *testing.T) {
 	_, _, e := check(g, head)
 	wantError(t, e, "秘密")
 	gitTest(t, p, "add", "main.txt")
-	for _, cmd := range []string{"diff", "ls-files", "cat-file"} {
+	for _, cmd := range []string{"diff", "write-tree", "cat-file"} {
 		_, _, e = check(rejectGit(t, w, 1, cmd).git(p), head)
 		wantError(t, e, errInterrupted.Error())
 	}
@@ -159,7 +158,8 @@ func TestPostCommitFailures(t *testing.T) {
 			case "receipt":
 				v = rejectRecord(t, w, "/commits/", 1)
 			case "snapshot":
-				v = rejectRecord(t, w, "changes.yaml", 1)
+				// No snapshot is necessary to persist a commit.
+				v = w
 			default:
 				v = rejectGit(t, w, 1, tc.op)
 			}
@@ -168,8 +168,8 @@ func TestPostCommitFailures(t *testing.T) {
 				wantError(t, e, tc.reason)
 			} else {
 				must(t, e)
-				if !strings.Contains(got.(Object)["snapshot_error"].(string), errInterrupted.Error()) {
-					t.Fatal("missing secondary failure")
+				if got.(Object)["snapshot"] != nil || got.(Object)["snapshot_error"] != nil {
+					t.Fatal("commit eagerly touched previews")
 				}
 			}
 			if gitTest(t, p, "show", "HEAD:main.txt") != tc.op || gitTest(t, p, "show", ":user.txt") != "staged elsewhere" || content(t, filepath.Join(p, "user.txt")) != "not in index" {

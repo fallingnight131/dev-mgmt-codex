@@ -41,15 +41,46 @@ func (w *workspace) sourceLanded(id string, tr *taskRepo, g git, base string) (b
 		return false, e
 	}
 	a := parent.Repos[id]
-	if a == nil || a.Merged == "" || a.Delivery.Target != tr.Delivery.Target || a.Remotes["target"] != tr.Remotes["target"] {
+	if a == nil || a.Delivery.Target != tr.Delivery.Target || a.Remotes["target"] != tr.Remotes["target"] {
 		return false, nil
 	}
-	if a.Pushed != o.Tip {
-		if contains, err := g.ancestor(o.Tip, a.Pushed); err != nil || !contains {
-			return false, err
+	if a.Merged != "" {
+		contains := a.Pushed == o.Tip
+		if !contains {
+			contains, e = g.ancestor(o.Tip, a.Pushed)
+			if e != nil {
+				return false, e
+			}
+		}
+		if contains {
+			if yes, e := g.ancestor(a.Merged, base); yes || e != nil {
+				return yes, e
+			}
 		}
 	}
-	return g.ancestor(a.Merged, base)
+	// A later delivery may have replaced the pointer after a squash.
+	// Only a receipt covering this exact dependency and destination counts.
+	if a.Remotes["target"] == "" {
+		return false, nil
+	}
+	history, e := w.reviewEvents(o.Task, id)
+	if e != nil {
+		return false, e
+	}
+	for _, r := range history {
+		if r.State != "merged" || r.Target != tr.Delivery.Target || r.TargetHash != tr.Remotes["target"] || r.Source != a.Delivery.Source || !objectID(r.Merged) || !objectID(r.Head) {
+			continue
+		}
+		if r.Head != o.Tip {
+			if yes, err := g.ancestor(o.Tip, r.Head); err != nil || !yes {
+				continue
+			}
+		}
+		if yes, err := g.ancestor(r.Merged, base); err == nil && yes {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Keep a local primary's fetch receipt keyed by its configured name. For a

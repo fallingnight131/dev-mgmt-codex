@@ -53,7 +53,9 @@ func (w *workspace) syncDestination(t task, in syncArgs, r repository, original,
 		if in.ParentVersion != "" || in.ReplayFrom != "" {
 			return errors.New("没有待同步的父任务")
 		}
-		if o != nil {
+		if in.LocalBase != "" {
+			p.Base, e = g.localSyncBase(tr, r, in.LocalBase)
+		} else if o != nil {
 			p.Base, e = w.targetBase(in.Repo, tr, r, original)
 		} else {
 			p.Base, e = w.baseID(in.Repo, r, original, tr.Base)
@@ -82,7 +84,11 @@ func (w *workspace) syncDestination(t task, in syncArgs, r repository, original,
 			return errors.New("已经带入该父版本，不需要重复同步")
 		}
 	} else {
-		p.Base, e = w.targetBase(in.Repo, tr, r, original)
+		if in.LocalBase != "" {
+			p.Base, e = g.localSyncBase(tr, r, in.LocalBase)
+		} else {
+			p.Base, e = w.targetBase(in.Repo, tr, r, original)
+		}
 		if e != nil {
 			return e
 		}
@@ -152,7 +158,7 @@ func (g git) linearRange(from, head, boundary string) (int, int, error) {
 
 func (p *syncPlan) prepareReplay(g git) error {
 	var parent string
-	if p.Mode == "baseline" && p.Rewrite != nil {
+	if p.Mode == "baseline" && (p.Rewrite != nil || p.LocalBase != "") {
 		fork, err := g.run("merge-base", "--all", p.Before, p.Base)
 		if err != nil || !objectID(fork) {
 			return errors.New("无法确定唯一的主干分叉点")
@@ -171,6 +177,9 @@ func (p *syncPlan) prepareReplay(g git) error {
 		return nil
 	}
 	var err error
+	if p.Graph != nil {
+		return p.analyzeMerges(g, parent)
+	}
 	p.Count, p.Inherited, err = g.linearRange(p.Replay, p.Before, parent)
 	return err
 }
@@ -178,6 +187,9 @@ func (p *syncPlan) prepareReplay(g git) error {
 func (p syncPlan) appliedAfter(g git, head string) (string, error) {
 	if p.Action != "rebase" || p.Replay == "" {
 		return "", nil
+	}
+	if p.Graph != nil {
+		return p.verifyMerges(g, head)
 	}
 	count, _, err := g.linearRange(p.Base, head, "")
 	if err != nil || count != p.Count {

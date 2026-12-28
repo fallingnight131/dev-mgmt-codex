@@ -192,7 +192,7 @@ func TestInitSettingsAndOriginalCheckout(t *testing.T) {
 		{ID: "base", Subject: "开发基线", Repo: "app", Setting: "base", Options: []string{"main", "develop"}},
 		{ID: "target", Subject: "交付目标", Repo: "app", Setting: "delivery.target_branch", Options: []string{"main", "develop"}},
 	}}
-	answers := Object{"sync": "merge", "base": "develop", "target": "develop", "setting:app:commit.language": "en", "setting:app:commit.require_body": "false", "setting:app:commit.format": "conventional"}
+	answers := Object{"sync": "merge", "base": "develop", "target": "develop", "setting:app:commit.language": "en", "setting:app:commit.format": "conventional"}
 	req := s.answered(in, answers)
 	s.fail("lead", "init apply", mapsWith(req, "answers", Object{"sync": "merge"}))
 	s.ok("lead", "init apply", req)

@@ -119,8 +119,10 @@ func (w *workspace) checkout(t task, id string, write bool) (git, error) {
 		if err := w.require("development"); err != nil {
 			return git{}, err
 		}
-		if err := w.runIdle(w.Actor); err != nil {
-			return git{}, err
+		if !w.isolatedCheckout {
+			if err := w.runIdle(w.Actor); err != nil {
+				return git{}, err
+			}
 		}
 		if slices.Contains([]string{"pending", "creating", "paused", "closing", "closed"}, t.State) {
 			return git{}, errors.New("当前任务状态不可写")
@@ -138,7 +140,9 @@ func (w *workspace) checkout(t task, id string, write bool) (git, error) {
 	if err != nil {
 		return git{}, err
 	}
-	return linked(p, original, r.Branch)
+	g, err := linked(p, original, r.Branch)
+	g.reviews = &reviewedMatches{w: w, path: "local/content-reviews/" + t.ID + "/" + id + ".yaml"}
+	return g, err
 }
 func linked(path string, original git, branch string) (git, error) {
 	g := original.checkoutAt(path)

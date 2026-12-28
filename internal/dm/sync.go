@@ -160,6 +160,7 @@ func (w *workspace) baseID(id string, r repository, g git, base string) (string,
 }
 
 type syncArgs struct {
+	LocalBase          string `json:"local_base,omitempty"`
 	Collaboration      string `json:"collaboration,omitempty"`
 	RewriteAuthorized  bool   `json:"rewrite_authorized,omitempty"`
 	ImpactAcknowledged bool   `json:"impact_acknowledged,omitempty"`
@@ -219,6 +220,10 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	}
 	head, sha, strategy := p.Before, p.Base, p.Action
 	result := Object{"id": t.ID, "repo": in.Repo, "before": head, "base_id": sha, "branch": tr.Branch, "mode": p.Mode, "plan": p.Plan, "action": strategy}
+	if p.LocalBase != "" {
+		result["local_base"] = p.LocalBase
+		result["remote_checked"] = false
+	}
 	if len(p.Impact) > 0 {
 		result["impact"] = p.Impact
 	}
@@ -270,7 +275,11 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 		if p.Replay != "" {
 			// Preserve one-to-one ordering, including equivalent patches that
 			// become empty. Never move a ref owned by another task.
-			args = append(args, "--merge", "--no-fork-point", "--no-rebase-merges", "--no-autosquash", "--keep-empty", "--empty=keep", "--reapply-cherry-picks", "--onto", sha, p.Replay)
+			merges := "--no-rebase-merges"
+			if p.Graph != nil {
+				merges = "--rebase-merges=no-rebase-cousins"
+			}
+			args = append(args, "--merge", "--no-fork-point", merges, "--no-autosquash", "--keep-empty", "--empty=keep", "--reapply-cherry-picks", "--onto", sha, p.Replay)
 		} else {
 			args = append(args, sha)
 		}
@@ -311,11 +320,6 @@ func gitSync(w *workspace, in syncArgs) (any, error) {
 	}
 	if e = w.save("tasks/"+t.ID+"/sync/"+in.Repo+"/"+token()+".yaml", result); e != nil {
 		return result, e
-	}
-	if snap, e := w.snapshotTask(t); e == nil {
-		result["snapshot"] = snap
-	} else {
-		result["snapshot_error"] = scrub([]byte(e.Error()))
 	}
 	return result, nil
 }

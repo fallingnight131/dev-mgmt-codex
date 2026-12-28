@@ -125,17 +125,23 @@ func TestHistoricalRedactionFixture(t *testing.T) {
 		in.Review.Remaining = nil
 		in.Review.Tests = []testReview{{name, "诊断错误脱敏", "保留对报错中认证头的清除检查"}}
 		got, err := gitCommit(w, in)
-		wantError(t, err, "SECRET_REVIEW_REQUIRED")
+		if i == 0 {
+			wantError(t, err, "SECRET_REVIEW_REQUIRED")
+		} else {
+			must(t, err)
+		}
 		f := got.(Object)["findings"].([]secretFinding)
 		if len(f) != 1 || f[0].File != name || f[0].Kind != "authorization" || f[0].Line != 4+i || f[0].Status != "historical" {
 			t.Fatal(f)
 		}
 		report, e := json.Marshal(got)
 		must(t, e)
-		if strings.Contains(string(report)+err.Error(), dummy) || gitTest(t, p, "write-tree") != idx || gitTest(t, p, "rev-parse", "HEAD") != base {
+		if strings.Contains(string(report), dummy) || gitTest(t, p, "write-tree") != idx || gitTest(t, p, "rev-parse", "HEAD") != base {
 			t.Fatal("leak or side effect while awaiting review")
 		}
-		in.Review.Secrets = []secretDecision{{f[0].ID, "unchanged", "基线中的模拟报错仅检查日志脱敏，内容逐字相同", false}}
+		if i == 0 {
+			in.Review.Secrets = []secretDecision{{f[0].ID, "unchanged", "基线中的模拟报错仅检查日志脱敏，内容逐字相同", false}}
+		}
 		got, err = gitCommit(w, in)
 		must(t, err)
 		in.Confirm, in.Plan = true, got.(Object)["plan"].(string)
