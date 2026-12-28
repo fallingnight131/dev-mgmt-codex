@@ -218,6 +218,12 @@ func TestMemoryInputBoundaries(t *testing.T) {
 	_, e = remember(w, duplicate)
 	wantError(t, e, "有效记录")
 	r.Revision = 1
+	unchanged, e := remember(w, r)
+	must(t, e)
+	if unchanged.(memory).Revision != 1 {
+		t.Fatal("duplicated fact")
+	}
+	r.Fact.Text += " new information"
 	_, e = remember(w, r)
 	wantError(t, e, "修订原因")
 	r.Fact.Topic = "other"

@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
   "version": "0.11.0",
-  "description": "整理工作区，管理多仓库开发、派生任务与独立交付、项目图册、会话轮换与归档交接、按需预览、多实例运行和排队验收。",
+  "description": "按任务管理多仓库开发、原生 Git 与评审交付，支持按需预览、服务复用、隔离验收、项目图册和手动会话交接。",
   "extensions": {
     "com.openai": {
       "interface": {
@@ -33,18 +33,6 @@
             }
           ],
           "Stop": [
-            {
-              "hooks": [
-                {
-                  "type": "command",
-                  "command": "\"${PLUGIN_ROOT}/bin/dev-mgmt\" hook",
-                  "commandWindows": "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); & ([IO.Path]::Combine($env:PLUGIN_ROOT,'bin','dev-mgmt.exe')) hook",
-                  "timeout": 5
-                }
-              ]
-            }
-          ],
-          "PostCompact": [
             {
               "hooks": [
                 {

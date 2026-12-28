@@ -314,7 +314,7 @@ func figureInbox(w *workspace, _ empty) (any, error) {
 	if w.require("primary") == nil {
 		session = ""
 	}
-	items := m.waiting(session)
+	items := w.waitingFor(m, session)
 	return Object{"items": items, "count": len(items)}, nil
 }
 
@@ -324,7 +324,7 @@ func (w *workspace) openCapture(id string) (captures, capture, error) {
 		return nil, capture{}, e
 	}
 	c := m[id]
-	if c.State != "waiting" || (w.Actor != c.Session && w.require("primary") != nil) {
+	if c.State != "waiting" || (w.Actor != c.Session && w.require("primary") != nil && !w.previousActors(w.Actor)[c.Session]) {
 		return nil, c, errors.New("无权处理或收件项已完成")
 	}
 	return m, c, nil
@@ -407,8 +407,29 @@ func (w *workspace) pictureHint(a lifecycleEvent) string {
 			return " 使用 dev-mgmt:workspace 图册指引，先 figure find 找原版，明确重绘才生成；新图在展示前核对脱敏并 figure save 保存原件与源码，展示用 figure show。"
 		}
 	}
-	if m, e := w.captures(); e == nil && len(m.waiting(a.Session)) > 0 {
-		return " 有未登记图片，使用 dev-mgmt:workspace 的 figure inbox 核实原件，登记后再交接。"
+	// A long-lived inbox contains historical records. Read it when resuming
+	// work or reviewing pending items, not on each unrelated user message.
+	switch strings.TrimSpace(prompt) {
+	case "", "继续", "继续工作", "查看待办", "continue", "resume":
+	default:
+		return ""
+	}
+	if m, e := w.captures(); e == nil && len(w.waitingFor(m, a.Session)) > 0 {
+		return " 有未登记图片，使用 dev-mgmt:workspace 的 figure inbox 核实原件，未保全的原件应在归档前处理。"
 	}
 	return ""
+}
+
+func (w *workspace) waitingFor(m captures, id string) []capture {
+	if id == "" || len(m) == 0 {
+		return m.waiting(id)
+	}
+	allowed := w.previousActors(id)
+	var results []capture
+	for _, c := range m.waiting("") {
+		if allowed[c.Session] {
+			results = append(results, c)
+		}
+	}
+	return results
 }

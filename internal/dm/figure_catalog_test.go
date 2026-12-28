@@ -145,6 +145,9 @@ func TestFigureEvidenceAndMemory(t *testing.T) {
 	assertField(t, q, "total", float64(3))
 	assertField(t, chartItems(q)[0].(Object), "revision", float64(2))
 	s.fail("lead", "figure show", Object{"id": "direct"})
+	// One lookup updates that figure alone. Explicit maintenance handles the remainder.
+	assertField(t, s.ok("lead", "figure find", nil), "pending_changes", float64(2))
+	assertField(t, s.ok("lead", "figure maintain", nil), "changed", float64(2))
 	assertField(t, s.ok("lead", "figure find", nil), "pending_changes", float64(0))
 	s.refused("lead", "figure review", chartReview("via", 1, 3, "current"), "记忆")
 	s.ok("lead", "figure review", chartReview("direct", 1, 3, "current"))

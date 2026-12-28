@@ -130,7 +130,7 @@ func recordMessage(w *workspace, a message) (any, error) {
 	if err := w.read(sessionsFile, &s); err != nil {
 		return nil, err
 	}
-	if s.find(a.Target).ID == "" || s.find(w.Actor).ID == "" {
+	if s.find(w.Actor).ID == "" {
 		return nil, errors.New("需要已登记的来源和目标会话")
 	}
 	path := "local/messages/" + a.ID + ".yaml"
@@ -138,7 +138,10 @@ func recordMessage(w *workspace, a message) (any, error) {
 	if err := optional(w.read(path, &old)); err != nil {
 		return nil, err
 	}
-	if old.ID != "" && (old.Target != a.Target || old.Summary != a.Summary) {
+	if old.ID == "" && s.find(a.Target).ID == "" {
+		return nil, errors.New("需要已登记的目标会话")
+	}
+	if old.ID != "" && (old.ID != a.ID || old.Target != a.Target || old.Summary != a.Summary || !w.canTrack(old)) {
 		return nil, errors.New("消息 ID 已被使用")
 	}
 	stage := []string{"pending", "sent", "started", "done"}
@@ -151,6 +154,34 @@ func recordMessage(w *workspace, a message) (any, error) {
 	if old.Source == "" {
 		old.Source = w.Actor
 	}
+	if old.message == a {
+		return old, nil
+	}
 	r := recorded{a, old.Source, now()}
 	return r, w.save(path, r)
+}
+
+func messageReceipt(w *workspace, a byID) (any, error) {
+	if err := valid(a.ID); err != nil {
+		return nil, err
+	}
+	if err := member(w); err != nil {
+		return nil, err
+	}
+	var r recorded
+	if err := w.read("local/messages/"+a.ID+".yaml", &r); err != nil {
+		return nil, err
+	}
+	if r.ID != a.ID || !w.canTrack(r) {
+		return nil, errors.New("请由发起方、接收方或主会话核对该请求")
+	}
+	return r, nil
+}
+
+func (w *workspace) canTrack(r recorded) bool {
+	if r.Source == w.Actor || r.Target == w.Actor || w.require("primary") == nil {
+		return true
+	}
+	accepted := w.previousActors(w.Actor)
+	return accepted[r.Source] || accepted[r.Target]
 }

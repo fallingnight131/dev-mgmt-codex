@@ -17,11 +17,6 @@ func briefStatus(w *workspace, _ empty) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	usage, e := w.usage()
-	if e != nil {
-		return nil, e
-	}
-	state := w.Config.Rotation.advice(self, usage[self.ID], rotationCheck{}, "")
 	inbox, e := w.captures()
 	if e != nil {
 		return nil, e
@@ -33,7 +28,7 @@ func briefStatus(w *workspace, _ empty) (any, error) {
 	out := Object{
 		"session": self, "root": w.Root, "registered_only": true,
 		"operations_route": book.opsRoute(s, w.Actor),
-		"rotation":         Object{"level": state["level"], "reason": state["reason"], "stage": state["stage"], "completed_stage": usage[self.ID].Reminder.CompletedStage, "check_required": state["level"] != "none" && !book.involves(self.ID), "handover": book.involves(self.ID), "read_only": book.frozen(self.ID)},
+		"rotation":         Object{"mode": "manual", "handover": book.involves(self.ID), "read_only": book.frozen(self.ID)},
 		"figures":          Object{"inbox": len(inbox.waiting(scope))},
 	}
 	if self.Task != "" {

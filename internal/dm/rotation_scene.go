@@ -86,8 +86,7 @@ func (w *workspace) rotationSafety(x session) error {
 	return nil
 }
 
-// A reminder must not interrupt a branch operation, even before the more
-// expensive dirty-tree and memory checks in prepare.
+// Only an explicit handoff preflight inspects the owned worktrees.
 func (w *workspace) promptSafety(x session) error {
 	if e := w.rotationSafety(x); e != nil {
 		return e

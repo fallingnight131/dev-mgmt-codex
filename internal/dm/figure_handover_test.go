@@ -30,7 +30,11 @@ func TestFigureHandoverCheckpoints(t *testing.T) {
 	}
 	msg := mapsWith(supplement("old", flowBlock), "session", "lead")
 	c := s.ok("lead", "figure collect", msg)["added"].([]any)[0].(Object)
+	candidate := s.file(c["path"].(string))
+	original := content(t, candidate)
+	write(t, candidate, "broken")
 	s.refused("lead", "rotation prepare", handoverInput("lead", true), "figure inbox")
+	write(t, candidate, original)
 	s.ok("lead", "figure save", captureArgs(c))
 	r := s.prepareAssigned("lead", "new", true)
 	note := content(t, s.file(meta+"/"+r["note"].(string)))
@@ -121,22 +125,30 @@ func TestFigureBlocksLateHistoryArchiveAndTaskRetirement(t *testing.T) {
 	authorizeArchive(t, w, "previous")
 	s.ok("lead", "session history", user)
 	c := s.ok("lead", "figure collect", supplement("turn", flowBlock))["added"].([]any)[0].(Object)
+	original := s.file(c["path"].(string))
+	source := content(t, original)
+	write(t, original, "lost")
 	user["state"], user["revision"], user["receipt"] = "archived", 1, "receipt"
 	s.refused("lead", "session history", user, "图片")
 	bucket := s.ok("lead", "init sessions", nil)["history"].(Object)
 	if len(bucket["blocked"].([]any)) != 1 {
 		t.Fatal("late import ignored")
 	}
+	write(t, original, source)
 	s.ok("lead", "figure save", captureArgs(c))
 	s.ok("lead", "session history", user)
 	s.ok("lead", "task create", Object{"id": "local", "non_code": true, "title": "画图", "confirm": true})
 	s.bind("writer", "local")
 	item := mapsWith(supplement("late", "~~~svg\n<svg>late</svg>\n~~~"), "session", "writer")
 	late := s.ok("writer", "figure collect", item)["added"].([]any)[0].(Object)
+	original = s.file(late["path"].(string))
+	source = content(t, original)
+	write(t, original, "damaged")
 	plan := s.ok("lead", "task close", Object{"id": "local"})
 	if len(plan["blocked"].([]any)) == 0 {
 		t.Fatal("task closed with pending pictures")
 	}
+	write(t, original, source)
 	s.ok("writer", "figure save", captureArgs(late))
 	ar := s.archiveInput(s.finishInput("local", "single", false))
 	last := mapsWith(item, "message", "~~~svg\n<svg>last</svg>\n~~~")

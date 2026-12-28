@@ -109,10 +109,6 @@ func (w *workspace) rotationStatus(out Object) error {
 	if e = w.read(sessionsFile, &s); e != nil {
 		return e
 	}
-	u, e := w.usage()
-	if e != nil {
-		return e
-	}
 	pending := []*rotation{}
 	var interrupted Object
 	for _, id := range keys(b) {
@@ -126,39 +122,9 @@ func (w *workspace) rotationStatus(out Object) error {
 			pending = append(pending, b[id])
 		}
 	}
-	suggestions := []Object{}
-	for _, x := range append([]session{s.Primary, s.Operations}, s.Others...) {
-		if x.ID != "" && (w.Actor == s.Primary.ID || w.Actor == x.ID) {
-			blocked := ""
-			if b.involves(x.ID) {
-				blocked = "rotation"
-			} else if a, ok := out["acceptance"].(Object); ok && a["active"] != nil {
-				blocked = "acceptance"
-			}
-			suggestions = append(suggestions, w.Config.Rotation.advice(x, u[x.ID], rotationCheck{}, blocked))
-		}
-	}
-	out["rotation"] = Object{"pending": pending, "sessions": suggestions, "recoverable_primary": interrupted,
-		"enabled": w.Config.Rotation.Enabled, "metrics": w.Config.Rotation.Metrics}
+	out["rotation"] = Object{"pending": pending, "recoverable_primary": interrupted, "mode": "manual"}
 	out["operations_route"] = b.opsRoute(s, w.Actor)
 	return nil
-}
-
-// Safety checks for a suggested handover can invoke Git for every owned
-// tree. Recheck the assignment after releasing the status snapshot lock.
-func (w *workspace) checkStatusPrompts(out Object) {
-	for _, item := range out["rotation"].(Object)["sessions"].([]Object) {
-		if item["prompt"] != true {
-			continue
-		}
-		x, e := w.managedSession(item["session"].(string))
-		if e == nil {
-			e = w.promptSafety(x)
-		}
-		if e != nil {
-			item["blocked_by"], item["prompt"] = e.Error(), false
-		}
-	}
 }
 
 // The workspace lock serializes commands. During a multi-file cutover only
@@ -264,4 +230,23 @@ func cancelRotation(w *workspace, a rotationRef) (any, error) {
 	}
 	r.Stage = "cancelled"
 	return b.save(w, r)
+}
+
+// Only a verified successor may carry forward the previous actor's receipts and inbox.
+func (w *workspace) previousActors(actor string) map[string]bool {
+	sources := map[string]bool{actor: true}
+	book, e := w.rotations()
+	if e != nil {
+		return sources
+	}
+	previous := map[string]string{}
+	for _, r := range book {
+		if r.Evidence != "" && slices.Contains([]string{"accepted", "archive_ready", "retained", "archived"}, r.Stage) {
+			previous[r.Next] = r.Source.ID
+		}
+	}
+	for id := previous[actor]; id != "" && !sources[id]; id = previous[id] {
+		sources[id] = true
+	}
+	return sources
 }

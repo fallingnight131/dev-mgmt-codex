@@ -137,6 +137,18 @@ func progress(w *workspace, in progressArgs) (any, error) {
 	if in.Summary == "" || slices.Contains([]string{"creating", "closed", "closing", "pending"}, t.State) {
 		return nil, errors.New("请检查摘要或任务状态")
 	}
+	if t.Summary == in.Summary && (in.State == "" || t.State == in.State) {
+		previous, e := w.latestProgress(t)
+		if e != nil {
+			return nil, e
+		}
+		if previous != nil {
+			previous.Revision = in.Revision
+			if *previous == in {
+				return t, nil
+			}
+		}
+	}
 	if in.State != "" {
 		if in.State == "paused" {
 			for repo := range t.Repos {

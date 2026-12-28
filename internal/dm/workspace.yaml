@@ -1,4 +1,6 @@
 version: 1
+guidance:
+  preset: flexible
 git:
   sync_strategy: rebase
   sync_trigger: user
@@ -15,20 +17,10 @@ session:
   inherit_reasoning: true
   confirm_creation: true
 session_rotation:
-  enabled: true
+  # Disable legacy counters even if an earlier client reads this workspace.
+  enabled: false
   require_confirmation: true
   archive_after_handoff: true
-  metrics:
-    compactions: {evaluate: 10, recommend: 20}
-    tools: {evaluate: 2000, recommend: 4000}
-    output_chars: {evaluate: 200000, recommend: 400000}
-    image_turns: {evaluate: 30, recommend: 60}
-  primary: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
-  operations: {mode: proactive, evaluate_after_turns: 100, recommend_after_turns: 200}
-  development: {mode: adaptive, evaluate_after_turns: 150, recommend_after_turns: 300}
-  research: {mode: adaptive, evaluate_after_turns: 150, recommend_after_turns: 300}
-  review: {mode: manual}
-  troubleshooting: {mode: manual}
 preview:
   # Only explicitly watched live instances. No workspace-wide selection.
   watch_user_saves: true

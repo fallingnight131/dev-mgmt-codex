@@ -19,7 +19,7 @@ import (
 var errRunTimeout = errors.New("RUN_TIMEOUT 命令超时")
 var errRunInterrupted = errors.New("RUN_INTERRUPTED 命令已中断")
 
-const runUsage = "dev-mgmt [--root PATH] [--session ID] run --service NAME [--profile NAME] [--instance ID] [--task ID] [--repo ID] [--cwd SUBDIR] [--timeout 30m] -- PROGRAM [ARG...]"
+const runUsage = "dev-mgmt [--root PATH] [--session ID] run --service NAME [--profile NAME] [--instance ID] [--task ID] [--repo ID] [--isolated] [--check NAME --toolchain ID --test-env ID [--sample FILE]... [--reuse]] [--cwd SUBDIR] [--timeout 30m] -- PROGRAM [ARG...]"
 
 // Options after the separator belong entirely to the child, even --version.
 func runIndex(args []string) int {
@@ -36,6 +36,9 @@ func runIndex(args []string) int {
 }
 
 type runOptions struct {
+	isolated, reuse       bool
+	check, chain, testEnv string
+	samples               []string
 	envArgs
 	root, actor, task, repo, cwd string
 	timeout                      time.Duration
@@ -46,6 +49,12 @@ func parseRun(args []string) (runOptions, error) {
 	var r runOptions
 	f := flag.NewFlagSet("run", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	f.BoolVar(&r.reuse, "reuse", false, "")
+	f.StringVar(&r.check, "check", "", "")
+	f.StringVar(&r.chain, "toolchain", "", "")
+	f.StringVar(&r.testEnv, "test-env", "", "")
+	f.Func("sample", "", func(path string) error { r.samples = append(r.samples, path); return nil })
+	f.BoolVar(&r.isolated, "isolated", false, "")
 	f.StringVar(&r.root, "root", "", "")
 	f.StringVar(&r.actor, "session", os.Getenv("CODEX_THREAD_ID"), "")
 	f.StringVar(&r.task, "task", "", "")
@@ -57,6 +66,9 @@ func parseRun(args []string) (runOptions, error) {
 	f.DurationVar(&r.timeout, "timeout", 30*time.Minute, "")
 	i := slices.Index(args, "--")
 	if i < 0 || i+1 >= len(args) || f.Parse(args[:i]) != nil || f.NArg() != 0 || args[i+1] == "" || r.timeout <= 0 || valid(r.Service) != nil {
+		return r, errors.New(runUsage)
+	}
+	if (r.reuse || r.check != "" || r.chain != "" || r.testEnv != "" || len(r.samples) > 0) && valid(r.repo, r.check, r.chain, r.testEnv) != nil {
 		return r, errors.New(runUsage)
 	}
 	r.argv = args[i+1:]
@@ -100,9 +112,10 @@ func (w *workspace) runIdle(actor string) error {
 }
 
 type runScope struct {
-	dir     string
-	env     map[string]string
-	release func()
+	checkFile, root string
+	dir             string
+	env             map[string]string
+	release         func()
 }
 
 // Each invocation loads its own configuration, even when concurrent
@@ -134,6 +147,28 @@ func (w workspace) reserveRun(r runOptions) (runScope, error) {
 	if self.ID == "" {
 		return scope, errors.New("run 需要已绑定的会话")
 	}
+	if r.isolated {
+		if self.Role != "development" || r.repo == "" || r.Instance != "" || valid(r.repo) != nil {
+			return scope, errors.New("并行命令需明确负责的独立仓库，不得共用实例目录")
+		}
+		w.isolatedCheckout = true
+		r.Instance = "check-" + fingerprint([]string{w.Actor, self.Task, r.repo})[:18]
+	}
+	if r.check != "" {
+		if self.Role != "development" || valid(self.Task, r.repo, r.check, r.chain, r.testEnv) != nil {
+			return scope, errors.New("验证记录需要明确的开发任务、仓库、检查名、工具链和测试环境")
+		}
+		scope.checkFile = "local/checks/" + self.Task + "/" + r.repo + "/" + r.check + ".yaml"
+		scope.root, e = w.path("worktrees/tasks", self.Task, r.repo)
+		if e != nil {
+			return scope, e
+		}
+		for _, sample := range r.samples {
+			if _, e = w.path(sample); e != nil {
+				return scope, e
+			}
+		}
+	}
 	scope.dir, e = w.runDir(self, r)
 	if e != nil {
 		return scope, e
@@ -145,7 +180,23 @@ func (w workspace) reserveRun(r runOptions) (runScope, error) {
 	if e != nil {
 		return scope, e
 	}
-	scope.release, e = w.lock(runLease(w.Actor))
+	if r.isolated {
+		release, e := w.readerLease(runLease(w.Actor))
+		if e != nil {
+			return scope, e
+		}
+		repoLock, e := w.lock("check-" + fingerprint([]string{self.Task, r.repo}))
+		if e != nil {
+			release()
+			return scope, e
+		}
+		scope.release = func() { repoLock(); release() }
+	} else {
+		scope.release, e = w.lock(runLease(w.Actor))
+	}
+	if e == nil && w.Config.Acceptance.Max > 1 {
+		scope.release, e = w.claimRun(r, scope.release)
+	}
 	return scope, e
 }
 
@@ -228,6 +279,9 @@ func (w *workspace) run(ctx context.Context, r runOptions) (any, int, error) {
 	}
 	cmd.Dir = s.dir
 	cmd.Env = childEnv(s.env, s.dir)
+	if r.check != "" {
+		return w.runCheck(ctx, cmd, r, s)
+	}
 	logs, e := openRunLogs(s.env["DEV_MGMT_LOG_DIR"])
 	if e != nil {
 		return nil, 1, e

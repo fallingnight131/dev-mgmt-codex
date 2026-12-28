@@ -39,6 +39,8 @@ func TestRunChild(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(os.TempDir(), "tmp"), []byte("tmp"), 0600))
 		must(t, os.WriteFile(filepath.Join(os.Getenv("DEV_MGMT_DATA_DIR"), "state"), []byte("ok"), 0600))
 		fmt.Println(strings.Join(os.Args[4:], " "))
+	case "mutate":
+		must(t, os.WriteFile("drift.txt", []byte(time.Now().String()), 0600))
 	case "wait":
 		child := exec.Command(os.Args[0], os.Args[1], "--", "grandchild")
 		must(t, child.Start())

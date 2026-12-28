@@ -26,7 +26,7 @@ func TestBriefAndSurveyConcurrency(t *testing.T) {
 	if brief["tasks"] != nil || brief["repositories"] != nil || brief["desktop"] != nil {
 		t.Fatal(brief)
 	}
-	must(t, w.save(usageFile, usageIndex{"dev-1001": {Turns: 1000}}))
+	write(t, s.file(meta+"/"+usageFile), "legacy: old")
 	checked := interceptGit(t, s.workspace("lead"), 1, func(c *exec.Cmd) ([]byte, error) {
 		assertField(t, s.ok("lead", "ops route", Object{"request": "启动"}), "state", "dispatch")
 		s.workspace("lead").submitHook(lifecycleEvent{Event: "Stop", Turn: "survey", Reply: flowBlock})
@@ -34,19 +34,14 @@ func TestBriefAndSurveyConcurrency(t *testing.T) {
 	}, "rev-parse", "--show-toplevel")
 	snapshot, e := status(checked, empty{})
 	must(t, e)
-	rows := snapshot.(Object)["rotation"].(Object)["sessions"].([]Object)
-	if last := rows[len(rows)-1]; last["prompt"] != true || last["session"] != "dev-1001" {
-		t.Fatal(last)
-	}
-	s.workspace("ops").checkStatusPrompts(snapshot.(Object))
-	if rows[len(rows)-1]["prompt"] != false {
-		t.Fatal("stale ownership")
-	}
+	assertField(t, snapshot.(Object)["rotation"].(Object), "mode", "manual")
 	assertField(t, s.ok("lead", "figure inbox", nil), "count", float64(1))
-	assertField(t, s.ok("lead", "rotation check", nil)["usage"].(Object), "turns", float64(1))
+	if content(t, s.file(meta+"/"+usageFile)) != "legacy: old" {
+		t.Fatal("wrote statistics")
+	}
 }
 
-func TestEventsRetainAllowedBytesAndCounts(t *testing.T) {
+func TestEventsRetainAllowedBytesWithoutStatistics(t *testing.T) {
 	s := lab(t)
 	setupRepos(s)
 	t.Chdir(s.dir)
@@ -62,7 +57,7 @@ func TestEventsRetainAllowedBytesAndCounts(t *testing.T) {
 	lock()
 	files, e := w.rotationEntries(hookSpool)
 	must(t, e)
-	if len(files) != 4 || exists(s.file(meta+"/"+captureFile)) {
+	if len(files) != 2 || exists(s.file(meta+"/"+captureFile)) {
 		t.Fatal("expected deferred writes")
 	}
 	for _, f := range files {
@@ -99,10 +94,9 @@ func TestEventsRetainAllowedBytesAndCounts(t *testing.T) {
 	if len(files) != 1 || files[0].Name() != "unrelated.txt" {
 		t.Fatal("incorrect cleanup")
 	}
-	u := s.ok("lead", "rotation check", nil)["usage"].(Object)
-	assertField(t, u, "turns", float64(1))
-	assertField(t, u, "images", float64(3))
-	assertField(t, u, "compactions", float64(1))
+	if exists(s.file(meta + "/" + usageFile)) {
+		t.Fatal("unexpected statistics")
+	}
 }
 
 func TestEventsCrashAndPolicy(t *testing.T) {
@@ -114,42 +108,28 @@ func TestEventsCrashAndPolicy(t *testing.T) {
 	must(t, e)
 	h.Pictures = pics
 	must(t, w.enqueueEvent(h))
-	if rejectRecord(t, w, usageFile, 1).replayHooks(0) == nil {
-		t.Fatal("lost pending event")
-	}
-	m, e := w.captures()
-	must(t, e)
-	if len(m) != 1 {
-		t.Fatal(m)
+	if rejectRecord(t, w, captureFile, 1).replayHooks(0) == nil {
+		t.Fatal("lost pending picture")
 	}
 	must(t, w.replayHooks(0))
 	must(t, w.enqueueEvent(h))
 	must(t, w.replayHooks(0))
-	u, e := w.usage()
+	m, e := w.captures()
 	must(t, e)
-	if u["lead"].Turns != 1 || u["lead"].Revision != 1 {
-		t.Fatal(u)
+	if len(m) != 1 || exists(s.file(meta+"/"+usageFile)) {
+		t.Fatal("legacy replay", m)
 	}
-	for _, field := range []string{usageFile, captureFile} {
-		copy := rejectRecord(t, w, field, 1)
-		copy.submitHook(lifecycleEvent{Event: "Stop", Turn: "err-" + strings.ReplaceAll(field, "/", "-"), Reply: flowBlock})
-		files, e := w.rotationEntries(hookSpool)
-		must(t, e)
-		if len(files) != 1 {
-			t.Fatal("failed delivery not retried")
-		}
-		must(t, w.replayHooks(0))
+	bad := rejectRecord(t, w, captureFile, 1)
+	bad.submitHook(lifecycleEvent{Event: "Stop", Turn: "error", Reply: flowBlock})
+	files, e := w.rotationEntries(hookSpool)
+	must(t, e)
+	if len(files) != 1 {
+		t.Fatal("failed capture lost")
 	}
-	w.Config.Rotation.Enabled = false
-	w.Config.Figures.Capture = false
-	must(t, w.applyEvent(h))
+	must(t, w.replayHooks(0))
 	h.Session = "unknown"
 	if w.applyEvent(h) == nil {
 		t.Fatal("unbound replay")
-	}
-	w.Config.Rotation.Enabled = true
-	if w.applyEvent(hookEvent{Session: "lead", Count: true, Turn: "../untrusted"}) == nil {
-		t.Fatal("bad turn")
 	}
 }
 
@@ -207,11 +187,11 @@ func TestEventsDamagedSpool(t *testing.T) {
 			t.Fatal("unsafe event", i)
 		}
 	}
-	w.submitHook(lifecycleEvent{Event: "Stop", Turn: "still-counted"})
-	u, e := w.usage()
+	w.submitHook(lifecycleEvent{Event: "Stop", Turn: "still-captured", Reply: flowBlock})
+	m, e := w.captures()
 	must(t, e)
-	if u["lead"].Turns != 1 {
-		t.Fatal("a bad prior event blocked new usage")
+	if len(m) != 1 {
+		t.Fatal("bad prior event blocked new image")
 	}
 }
 
@@ -226,7 +206,7 @@ func TestEventsAutomaticReplayAndLimits(t *testing.T) {
 	unlock, e := w.lock("workspace")
 	must(t, e)
 	for i := range 10 {
-		w.submitHook(lifecycleEvent{Event: "Stop", Turn: fmt.Sprintf("t%d", i)})
+		must(t, w.enqueueEvent(hookEvent{Session: "lead", Turn: fmt.Sprintf("t%d", i), Count: true}))
 	}
 	unlock()
 	w.submitHook(lifecycleEvent{Event: "Stop", Turn: "last", Reply: msg.String()})
@@ -241,10 +221,8 @@ func TestEventsAutomaticReplayAndLimits(t *testing.T) {
 	}
 	m, e := w.captures()
 	must(t, e)
-	u, e := w.usage()
-	must(t, e)
-	if len(m) != 65 || u["lead"].Images != 66 || u["lead"].Last != "last" || u["lead"].Turns != 11 {
-		t.Fatal(len(m), u["lead"])
+	if len(m) != 65 {
+		t.Fatal(len(m))
 	}
 	for _, v := range m {
 		v.Original = "../x.png"
@@ -253,7 +231,7 @@ func TestEventsAutomaticReplayAndLimits(t *testing.T) {
 		}
 		break
 	}
-	must(t, w.enqueueEvent(hookEvent{Session: "unbound", Turn: "unbound", Count: true}))
+	must(t, w.enqueueEvent(hookEvent{Session: "unbound", Turn: "unbound", Pictures: []preparedPicture{{}}}))
 	if hint = w.lifecycle(lifecycleEvent{Session: "lead", Event: "UserPromptSubmit"}); !strings.Contains(hint, "未合并") {
 		t.Fatal(hint)
 	}

@@ -2,6 +2,7 @@ package dm
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -23,14 +24,23 @@ func (w *workspace) pictureHandover(x session) (pictureTransfer, error) {
 	if e != nil {
 		return out, e
 	}
-	pending := m.waiting(x.ID)
+	pending := w.waitingFor(m, x.ID)
 	var checks []string
 	for _, c := range pending {
-		checks = append(checks, fingerprint(c))
-		out.gaps = true
+		preserved := false
+		if c.SHA != "" && c.Path == c.staged() {
+			if path, e := w.path(c.Path); e == nil {
+				if st, e := os.Lstat(path); e == nil && st.Mode().IsRegular() {
+					sha, e := sumFile(path)
+					preserved = e == nil && sha == c.SHA
+				}
+			}
+		}
+		checks = append(checks, fingerprint([]any{c, preserved}))
+		out.gaps = out.gaps || !preserved
 	}
 	if len(pending) > 0 {
-		out.lines = append(out.lines, fmt.Sprintf("- %d 项待核实，请查 figure inbox，保留原会话。", len(pending)))
+		out.lines = append(out.lines, fmt.Sprintf("- %d 项待核实，请查 figure inbox。未保全原件时保留原会话。", len(pending)))
 	}
 	for _, id := range keys(a.Figures) {
 		f := a.Figures[id]

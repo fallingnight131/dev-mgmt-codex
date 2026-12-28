@@ -96,35 +96,13 @@ func TestWindowsHookCommands(t *testing.T) {
 			if reply := hook("UserPromptSubmit", "check", "只看未提交的改动，先不要提交"); strings.Contains(reply, "git precommit") {
 				t.Fatal(reply)
 			}
-			hook("PostCompact", "turn", "")
 			hook("Stop", "turn", "")
-			usage := cli("rotation check", map[string]any{})["usage"].(map[string]any)
-			if usage["turns"] != float64(1) || usage["compactions"] != float64(1) || usage["output_chars"] != float64(3) {
-				t.Fatal(usage)
+			out := cli("rotation check", map[string]any{"prompt_turn": "turn", "turns": []map[string]any{{"id": "turn", "tools": 8000}}})
+			if out["claimed"] != false || out["prompt"] != false || out["usage"] != nil {
+				t.Fatal(out)
 			}
-			check := func(id string) map[string]any {
-				return cli("rotation check", map[string]any{"prompt_turn": id})
-			}
-			for i, turn := range []string{"first", "second"} {
-				cli("rotation check", map[string]any{"after": "turn", "backfill": true, "turns": []map[string]any{{"id": "turn", "tools": 2000 * (i + 1)}}})
-				if !strings.Contains(hook("UserPromptSubmit", turn, "继续"), "rotation check") || check(turn)["claimed"] != true || check(turn)["claimed"] != false {
-					t.Fatal("missing or duplicate invitation", turn)
-				}
-				retry := turn + "-retry"
-				if !strings.Contains(hook("UserPromptSubmit", retry, "继续"), "rotation check") {
-					t.Fatal("did not retry", turn)
-				}
-				x := check(retry)
-				if x["stage"] != float64(i+1) || x["claimed"] != true {
-					t.Fatal(x)
-				}
-				cli("rotation decide", map[string]any{"prompt_turn": retry, "revision": x["usage"].(map[string]any)["revision"], "stage": i + 1, "choice": "continue", "confirm": true})
-				if strings.Contains(hook("UserPromptSubmit", turn+"-quiet", "继续"), "rotation check") {
-					t.Fatal("ignored choice", turn)
-				}
-			}
-			if !strings.Contains(hook("UserPromptSubmit", "feedback", "这个会话很卡"), "signals") || check("quiet")["claimed"] != false {
-				t.Fatal("feedback changed silence")
+			if strings.Contains(hook("UserPromptSubmit", "next", "会话太卡"), "rotation") {
+				t.Fatal("unsolicited reminder")
 			}
 		})
 	}

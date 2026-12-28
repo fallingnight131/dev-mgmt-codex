@@ -87,9 +87,9 @@ var actions = map[string]handler{
 	"git fetch":           command(gitFetch),
 	"git review-secrets":  command(reviewSecrets),
 	"git inspect-commit":  command(inspectCommit),
-	"git reviews":         command(listReviews),
 	"git precommit":       command(precommit),
 	"git push":            command(gitPush),
+	"git reviews":         command(listReviews),
 	"git review":          command(recordReview),
 	"git sync":            command(gitSync),
 	"git sync-plan":       command(gitSyncPlan),
@@ -129,7 +129,7 @@ var actions = map[string]handler{
 	"research write":      command(research),
 	"rotation check":      command(checkRotation),
 	"rotation decide":     command(decideRotation),
-	"rotation defer":      command(deferRotation),
+	"rotation defer":      command(decideRotation),
 	"rotation prepare":    command(prepareRotation),
 	"rotation assign":     command(assignRotation),
 	"rotation show":       command(showRotation),
@@ -141,6 +141,7 @@ var actions = map[string]handler{
 	"secret put":          command(putSecret),
 	"session bind":        command(bindSession),
 	"session history":     command(historySession),
+	"session receipt":     command(messageReceipt),
 	"session record":      command(recordMessage),
 	"session transfer":    command(transfer),
 	"status":              command(status),
@@ -149,7 +150,9 @@ var actions = map[string]handler{
 	"task archived":       command(archiveFinish),
 	"task attached":       command(attached),
 	"task close":          command(finishTask),
-	"task context":        command(taskContext),
+	"task checkpoint":     command(taskCheckpoint),
+	"task finish-status":  command(finishStatus),
+	"task context":        command(contextChanges),
 	"task prune-remote":   command(retireRemote),
 	"task create":         command(createTask),
 	"task handoff":        command(handoffTask),
@@ -166,7 +169,7 @@ var actions = map[string]handler{
 	"task show":           command(showTask),
 	"task snapshot":       command(snapshotTask),
 	"workspace env":       command(workspaceEnv),
-	"status brief":        command(briefStatus),
+	"status brief":        command(briefChanges),
 	"workspace audit":     command(workspaceAudit),
 }
 
@@ -348,9 +351,7 @@ func execute(args []string, stdin io.Reader) (any, error) {
 	if info, ok := result.(Object); ok && pending != nil && err == nil {
 		info["event_error"] = pending.Error()
 	}
-	if err == nil && slices.Contains([]string{"git commit", "git commit-record", "git sync", "git sync-resume", "memory put", "research write", "task close", "task archived", "task progress"}, name) {
-		w.refreshFigures()
-	}
+	// Figure lookups validate against current evidence. Projection refresh is explicit.
 	return result, err
 }
 

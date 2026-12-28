@@ -49,7 +49,7 @@ func TestDoctorHookReview(t *testing.T) {
 		}
 		return report
 	}
-	if r := check("ready"); len(r.Events) != 3 || strings.Contains(r.Message, "/hooks") {
+	if r := check("ready"); len(r.Events) != 2 || strings.Contains(r.Message, "/hooks") {
 		t.Fatal(r)
 	}
 	list.Hooks[1].TrustStatus = "modified"
@@ -64,8 +64,8 @@ func TestDoctorHookReview(t *testing.T) {
 	if r := check("review"); !strings.Contains(r.Message, "已禁用") || !strings.Contains(r.Message, "/hooks") {
 		t.Fatal(r)
 	}
-	list.Hooks = list.Hooks[:2]
-	if r := check("missing"); r.Events["PostCompact"] != "missing" || !strings.Contains(r.Message, "待审核") {
+	list.Hooks = list.Hooks[:1]
+	if r := check("missing"); r.Events["Stop"] != "missing" || !strings.Contains(r.Message, "待审核") {
 		t.Fatal(r)
 	}
 	list.Hooks = append(list.Hooks, list.Hooks[0])

@@ -139,7 +139,7 @@ func prepareRotation(w *workspace, a prepareArgs) (any, error) {
 		return nil, e
 	}
 	x := s.find(a.From)
-	if x.ID == "" || x.Task != "" && valid(x.Task) != nil || w.Config.Rotation.policies()[x.Role].Mode == "" {
+	if x.ID == "" || x.Task != "" && valid(x.Task) != nil || !slices.Contains([]string{"primary", "operations", "development", "research", "review", "troubleshooting"}, x.Role) {
 		return nil, errors.New("请先核实原会话绑定与任务")
 	}
 	b, e := w.rotations()

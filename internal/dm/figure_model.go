@@ -282,10 +282,13 @@ func (w *workspace) figureDrift(v *edition) string {
 	return ""
 }
 
-func (w *workspace) checkFigures(a assets, maintain bool) int {
+func (w *workspace) checkFigures(a assets, maintain bool, ids ...string) int {
 	changed := 0
 	cfg := w.Config.Figures
-	for _, f := range a.Figures {
+	for id, f := range a.Figures {
+		if len(ids) > 0 && ids[0] != "" && !slices.Contains(ids, id) {
+			continue
+		}
 		for _, v := range f.Versions {
 			if v.State != "current" && v.State != "draft" {
 				continue
@@ -327,16 +330,4 @@ func (w *workspace) checkFigures(a assets, maintain bool) int {
 		}
 	}
 	return changed
-}
-
-// A post-commit check must never turn a successful Git or memory operation
-// into a reported failure. On interruption the next lookup rechecks live data.
-func (w *workspace) refreshFigures() {
-	a, e := w.figures()
-	if e != nil || len(a.Figures) == 0 {
-		return
-	}
-	if w.checkFigures(a, true) > 0 && w.save(artifactFile, a) == nil {
-		_ = w.publishGallery(a)
-	}
 }

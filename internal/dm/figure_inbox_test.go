@@ -40,6 +40,9 @@ func TestFigureHookProtectsEphemeralFiles(t *testing.T) {
 	if !strings.Contains(hookTest(t, prompt), "figure inbox") || !strings.Contains(hookTest(t, mapsWith(prompt, "prompt", "上次那张图")), "figure find") {
 		t.Fatal("missing handoff hint")
 	}
+	if h := hookTest(t, mapsWith(prompt, "prompt", "把按钮改成蓝色")); h != "" {
+		t.Fatal("unrelated task scanned picture queue", h)
+	}
 	list := s.ok("lead", "figure inbox", nil)
 	assertField(t, list, "count", float64(3))
 	assertField(t, s.ok("ops", "figure inbox", nil), "count", float64(0))

@@ -201,10 +201,10 @@ func testMarketplaceInstall(t *testing.T, scenario string) {
 		}
 		runJSON(t, client, &doctor, exe, "doctor", "hooks")
 		h := doctor.Data.Hooks
-		if !doctor.OK || h.State != "review" || len(h.Events) != 3 || !strings.Contains(h.Message, "设置 → Hooks") || !strings.Contains(h.Message, "/hooks") {
+		if !doctor.OK || h.State != "review" || len(h.Events) != 2 || !strings.Contains(h.Message, "设置 → Hooks") || !strings.Contains(h.Message, "/hooks") {
 			t.Fatal("missing hook review notice for native install or reinstall", h)
 		}
-		for _, event := range []string{"UserPromptSubmit", "Stop", "PostCompact"} {
+		for _, event := range []string{"UserPromptSubmit", "Stop"} {
 			if h.Events[event] != "untrusted" {
 				t.Fatalf("%s trust state changed: %v", event, h)
 			}
@@ -381,7 +381,7 @@ func verifyDiscovery(t *testing.T, client, cache, pluginID string) {
 		t.Fatalf("expected one enabled dev-mgmt:workspace, got %d", n)
 	}
 	// The installation checks must not modify trust, even in a disposable profile.
-	want := map[string]bool{"userPromptSubmit": true, "postCompact": true, "stop": true}
+	want := map[string]bool{"userPromptSubmit": true, "stop": true}
 	for _, d := range listed.Data {
 		if len(d.Errors) > 0 {
 			t.Fatal("hook discovery returned errors")

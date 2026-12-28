@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 const hookSpool = "local/hook-events"
@@ -43,28 +42,18 @@ func (w *workspace) hookWriter() session {
 }
 
 func (w *workspace) submitHook(a lifecycleEvent) {
-	if a.Event != "Stop" && !(a.Event == "PostCompact" && a.Trigger == "auto") {
+	if a.Event != "Stop" || a.Reply == "" {
 		return
 	}
-	if w.hookWriter().ID == "" || w.readConfig() != nil {
+	pics := replyPictures(a.Reply)
+	if len(pics) == 0 || w.hookWriter().ID == "" || w.readConfig() != nil || !w.Config.Figures.Capture {
 		return
 	}
-	h := hookEvent{Session: w.Actor, Turn: a.Turn, Compact: a.Event == "PostCompact", Count: w.Config.Rotation.Enabled}
-	if !h.Compact && (h.Count || w.Config.Figures.Capture) {
-		pics := replyPictures(a.Reply)
-		if h.Count {
-			h.Characters = utf8.RuneCountInString(a.Reply)
-			h.Images = len(pics)
-		}
-		if w.Config.Figures.Capture {
-			batch, err := w.preparePictures(historyInput{Session: w.Actor, Turn: a.Turn, At: now(), cwd: a.Cwd}, pics)
-			h.Pictures = batch
-			h.Overflow = err != nil
-		}
-	}
-	if !h.Count && len(h.Pictures) == 0 {
+	batch, err := w.preparePictures(historyInput{Session: w.Actor, Turn: a.Turn, At: now(), cwd: a.Cwd}, pics)
+	if len(batch) == 0 {
 		return
 	}
+	h := hookEvent{Session: w.Actor, Turn: a.Turn, Pictures: batch, Overflow: err != nil}
 	unlock, e := w.lock("workspace")
 	if e == nil {
 		defer unlock()
@@ -121,9 +110,11 @@ func validEvent(h hookEvent) bool {
 	return true
 }
 
-// Under workspace.lock. Byte snapshots and per-turn maxima make replay
-// safe even after a crash between index, statistics and acknowledgement.
+// Preserve captured bytes across retries. Ignore counter-only events from old clients.
 func (w *workspace) applyEvent(h hookEvent) error {
+	if len(h.Pictures) == 0 {
+		return nil
+	}
 	actor := *w
 	actor.Actor = h.Session
 	self := actor.hookWriter()
@@ -139,39 +130,7 @@ func (w *workspace) applyEvent(h hookEvent) error {
 			return e
 		}
 	}
-	if !h.Count || !actor.Config.Rotation.Enabled {
-		return nil
-	}
-	all, e := actor.usage()
-	if e != nil {
-		return e
-	}
-	u := all[h.Session]
-	key := digest([]byte(h.Turn))
-	before := u.Seen[key]
-	if h.Compact {
-		if before.Compactions > 0 {
-			return nil
-		}
-		if u.Seen == nil {
-			u.Seen = map[string]observedTurn{}
-		}
-		before.Compactions = 1
-		u.Seen[key] = before
-		u.Compactions++
-	} else {
-		sample := turnSample{ID: h.Turn, Characters: h.Characters, Images: h.Images}
-		if e = u.observe(rotationCheck{After: u.Last, Turns: []turnSample{sample}}); e != nil {
-			return e
-		}
-		if u.Seen[key] == before {
-			return nil
-		}
-	}
-	u.Reminder.PendingStage, _ = actor.Config.Rotation.threshold(self, u)
-	u.Revision++
-	all[h.Session] = u
-	return actor.save(usageFile, all)
+	return nil
 }
 
 func (w *workspace) replayHooks(limit int) error {

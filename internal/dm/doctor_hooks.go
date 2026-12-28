@@ -51,10 +51,10 @@ func reviewHooks(manifest string, list hookListing) hookReport {
 	if len(list.Errors) != 0 || list.Hooks == nil {
 		return unknownHooks()
 	}
-	names := map[string]string{"userPromptSubmit": "UserPromptSubmit", "stop": "Stop", "postCompact": "PostCompact"}
+	names := map[string]string{"userPromptSubmit": "UserPromptSubmit", "stop": "Stop"}
 	states := map[string]string{}
 	for _, h := range list.Hooks {
-		if h.PluginID != pluginID {
+		if h.PluginID != pluginID || h.EventName == "postCompact" {
 			continue
 		}
 		event := names[h.EventName]
@@ -73,7 +73,7 @@ func reviewHooks(manifest string, list hookListing) hookReport {
 		}
 	}
 	var review, disabled, missing []string
-	for _, event := range []string{"UserPromptSubmit", "Stop", "PostCompact"} {
+	for _, event := range []string{"UserPromptSubmit", "Stop"} {
 		switch states[event] {
 		case "":
 			states[event] = "missing"
@@ -98,7 +98,7 @@ func reviewHooks(manifest string, list hookListing) hookReport {
 		r.Message += "未发现 " + strings.Join(missing, "、") + "，请刷新插件并核对安装来源。"
 	}
 	if r.State == "ready" {
-		r.Message = "三个钩子均已启用并通过信任检查。"
+		r.Message = "两个钩子均已启用并通过信任检查。"
 	}
 	return r
 }

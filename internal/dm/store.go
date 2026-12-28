@@ -38,8 +38,9 @@ type workspace struct {
 	saveRecord func(string, any) error
 }
 type config struct {
-	Version int
-	Git     struct {
+	Guidance guidance
+	Version  int
+	Git      struct {
 		Sync     string `yaml:"sync_strategy"`
 		Template string `yaml:"personal_branch"`
 	}
@@ -289,12 +290,24 @@ func (w *workspace) write(name string, text string) error {
 	}
 	return atomic(path, []byte(text))
 }
-func acquire(path string) (func(), error) {
+func acquire(path string) (func(), error) { return acquireMode(path, false) }
+func (w *workspace) readerLease(name string) (func(), error) {
+	path, e := w.db("state", name+".lock")
+	if e != nil {
+		return nil, e
+	}
+	return acquireMode(path, true)
+}
+func acquireMode(path string, shared bool) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
 	l := flock.New(path)
-	ok, err := l.TryLock()
+	attempt := l.TryLock
+	if shared {
+		attempt = l.TryRLock
+	}
+	ok, err := attempt()
 	if err != nil {
 		return nil, err
 	}
@@ -313,24 +326,22 @@ func (w *workspace) lock(name string) (func(), error) {
 func (w *workspace) readConfig() error {
 	var c config
 	c.Git.Template = "local/{alias}" // Protect legacy personal branches, never create them.
-	c.Rotation.Cooldown = 50         // Only for an explicit legacy "later" request.
 	if err := yaml.Unmarshal(defaults, &c); err != nil {
 		return err
 	}
+	// Absence in pre-upgrade projects means retain the existing workflow.
+	c.Guidance = guidance{Preset: "standard"}
 	if err := w.read("workspace.yaml", &c); err != nil {
 		return err
 	}
 	if c.Version != 1 || c.Acceptance.Max != 1 || !c.Acceptance.Freeze || (c.Acceptance.Environment != "preview" && c.Acceptance.Environment != "instance") {
-		return errors.New("需要 v1 配置、单批次冻结及 instance 或 preview 验收环境")
+		return errors.New("需要 v1 配置、单批次、版本冻结及 instance 或 preview 验收环境")
 	}
 	if (c.Git.Sync != "rebase" && c.Git.Sync != "merge") || !strings.Contains(c.Git.Template, "{alias}") || c.Artifacts.Retention.Count < 0 {
 		return errors.New("同步策略、个人主干模板或成果保留数量无效")
 	}
 	if c.Figures.DraftDays < 0 || c.Figures.DraftDays > 36500 || c.Figures.IdleDays < 0 || c.Figures.IdleDays > 36500 || c.Figures.Recent < 0 {
 		return errors.New("图册归档天数需为 0 至 36500，保留数量不能为负")
-	}
-	if err := c.Rotation.validate(); err != nil {
-		return err
 	}
 	if c.Preview.LegacyRefresh != nil && !*c.Preview.LegacyRefresh {
 		c.Preview.Watch = false

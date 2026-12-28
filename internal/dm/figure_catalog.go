@@ -79,6 +79,9 @@ func (q figureQuery) matches(row figureRow) bool {
 func (w *workspace) figureRows(a assets, q figureQuery) []figureRow {
 	list := []figureRow{}
 	for _, id := range keys(a.Figures) {
+		if q.ID != "" && id != q.ID {
+			continue
+		}
 		f := a.Figures[id]
 		for _, v := range f.Versions {
 			r := w.figureRow(a, f, v)
@@ -119,7 +122,7 @@ func findFigures(w *workspace, q figureQuery) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	changes := w.checkFigures(a, false)
+	changes := w.checkFigures(a, false, q.ID)
 	list := w.figureRows(a, q)
 	n := len(list)
 	if q.Limit > 0 && n > q.Limit {
@@ -161,7 +164,7 @@ func showFigure(w *workspace, r figureRef) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	changed := w.checkFigures(a, true)
+	changed := w.checkFigures(a, true, r.ID)
 	row, e := w.selectFigure(a, r)
 	if e != nil {
 		if changed > 0 && w.save(artifactFile, a) == nil {
@@ -187,7 +190,7 @@ func compareFigures(w *workspace, p figurePair) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	w.checkFigures(a, false)
+	w.checkFigures(a, false, p.Left.ID, p.Right.ID)
 	l, e := w.selectFigure(a, p.Left)
 	if e != nil {
 		return nil, e

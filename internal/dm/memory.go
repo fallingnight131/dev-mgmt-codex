@@ -236,6 +236,12 @@ func remember(w *workspace, in rememberArgs) (any, error) {
 	if exists && (old.Fact.Scope != f.Scope || old.Fact.Topic != f.Topic || old.Fact.Kind != f.Kind) {
 		return nil, errors.New("更改类型、主题或范围需另建记录并明确替换关系")
 	}
+	if exists && old.State == in.State && fingerprint(old.Fact) == fingerprint(f) {
+		return old, nil
+	}
+	if exists && in.Reason == "" && old.State == in.State && f.Kind != "decision" && f.Evidence != "" && f.Evidence != old.Fact.Evidence {
+		in.Reason = "验证依据更新"
+	}
 	if exists && in.Reason == "" {
 		return nil, errors.New("请提供修订原因")
 	}
@@ -353,6 +359,9 @@ func ackMemory(w *workspace, c cursor) (any, error) {
 	}
 	if c.Version < prev.Version {
 		return nil, errors.New("已处理更新版本")
+	}
+	if c.Version == prev.Version && slices.Equal(c.Scopes, prev.Scopes) {
+		return prev, nil
 	}
 	return c, w.save(name, c)
 }

@@ -180,7 +180,7 @@ func saveFigure(w *workspace, in figureInput) (any, error) {
 			return nil, e
 		}
 	}
-	if in.Session != "" && in.Session != w.Actor && w.require("primary") != nil {
+	if in.Session != "" && in.Session != w.Actor && in.Capture == "" && w.require("primary") != nil {
 		return nil, errors.New("其他会话的历史只能由主会话补录")
 	}
 	if in.ID == "" {
