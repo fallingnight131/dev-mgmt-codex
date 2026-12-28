@@ -45,7 +45,7 @@ var risks = []group{
 	{"预览和验收成果清理", "prune retention"},
 	{"成果保存、对比、交付和基准样本", "artifacts compare"},
 	{"需求冲突裁决与交付检查", "conflicts"},
-	{"调研、任务进度和本地问题记录", "records issue_route"},
+	{"调研、任务进度和本地问题记录", "records research_* issue_route"},
 	{"平台工单与合并请求", "forge forge_issue forge_review review_history"},
 	{"Git 身份与命令执行", "git identity"},
 	{"文件路径、原子写入和锁", "resource_lock store.openWorkspace,valid,portable,within,atomic,replaceFile,seed,read,write,save,acquire,acquireMode,readerLease,lock"},

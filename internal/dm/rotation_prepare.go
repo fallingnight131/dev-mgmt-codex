@@ -12,13 +12,15 @@ import (
 )
 
 type handoverNote struct {
-	Progress   string   `json:"progress"`
-	Decisions  string   `json:"decisions"`
-	Open       string   `json:"open"`
-	Next       string   `json:"next"`
-	Review     string   `json:"memory_review"`
-	References []string `json:"references"`
-	Gaps       string   `json:"gaps"`
+	ResearchTopic string   `json:"research_topic,omitempty" yaml:"research_topic,omitempty"`
+	Applicability string   `json:"applicability,omitempty" yaml:"applicability,omitempty"`
+	Progress      string   `json:"progress"`
+	Decisions     string   `json:"decisions"`
+	Open          string   `json:"open"`
+	Next          string   `json:"next"`
+	Review        string   `json:"memory_review"`
+	References    []string `json:"references"`
+	Gaps          string   `json:"gaps"`
 }
 type prepareArgs struct {
 	rotationRef
@@ -53,7 +55,7 @@ func (w *workspace) writeHandover(r *rotation, n handoverNote, scene rotationSce
 	fmt.Fprintf(&text, "# %s · 会话交接\n\n职责 %s · 任务 %s · 记忆版本 %d\n\n", r.Title, r.Source.Role, r.Source.Task, scene.Memory)
 	text.WriteString("仅供核实工作现场，旧会话的操作授权不转移。stale 和 pending 记录必须重新核实。\n")
 	for _, section := range [][2]string{
-		{"当前进度", n.Progress}, {"已确认的决定", n.Decisions}, {"未决事项", n.Open}, {"下一步", n.Next},
+		{"当前进度", n.Progress}, {"已确认的决定", n.Decisions}, {"适用条件与限制", n.Applicability}, {"未决事项", n.Open}, {"下一步", n.Next},
 		{"记忆维护", n.Review}, {"需补充核实", n.Gaps}, {"工作树", strings.Join(scene.Trees, "\n")},
 		{"项目图册与原图版本", strings.Join(scene.Figures, "\n")}, {"记忆索引与修订", strings.Join(scene.Facts, "\n")}, {"相关资料", strings.Join(n.References, "\n")},
 	} {

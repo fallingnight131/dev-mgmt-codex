@@ -76,6 +76,12 @@ func planTask(w *workspace, a createTaskArgs) (any, error) {
 func (w *workspace) prepareTask(a createTaskArgs, adopt bool) (task, taskPlan, error) {
 	t := task{Parent: a.Parent, ID: a.ID, Title: a.Title, State: "creating", Depends: a.Depends, Issues: a.Issues, Repos: map[string]*taskRepo{}}
 	p := taskPlan{Repos: map[string]repoRequest{}, Bases: map[string]taskBaseline{}}
+	if a.ResearchTopic != "" {
+		if !a.NonCode || len(a.Repos) != 0 || !portable(a.ResearchTopic) || safeText(a.ResearchTopic) != nil {
+			return t, p, errors.New("research_topic 仅用于无代码调研任务，请使用安全的主题目录名")
+		}
+		t.ResearchTopic = a.ResearchTopic
+	}
 	if a.Parent != "" {
 		if adopt || a.NonCode || a.ID == a.Parent || slices.Contains(a.Depends, a.Parent) {
 			return t, p, errors.New("派生任务请单独指定 from_task，不能自引用、接管或重复列入 depends_on")

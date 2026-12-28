@@ -68,6 +68,11 @@ func archiveFinish(w *workspace, in finishReceipt) (any, error) {
 			checkInputs = current.State != "closing" && current.State != "closed" && !(scope.Mode == "park" && current.State == "paused")
 		}
 		if checkInputs {
+			if edition := rec.Documents[m.ID].Research; edition != nil {
+				if err := w.checkResearchSources(edition); err != nil {
+					return rec, err
+				}
+			}
 			_, current, e := w.finishScene(m, scope.Mode)
 			if e != nil {
 				return rec, e

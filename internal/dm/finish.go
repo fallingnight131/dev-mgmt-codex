@@ -31,10 +31,11 @@ type finishPlan struct {
 	Blocked     []string    `json:"blocked"`
 }
 type finishDocument struct {
-	Path    string `json:"path"`
-	Hash    string `json:"sha256"`
-	Summary string `json:"summary"`
-	Inputs  string `json:"inputs"`
+	Research *researchEdition `json:"research,omitempty" yaml:"research,omitempty"`
+	Path     string           `json:"path"`
+	Hash     string           `json:"sha256"`
+	Summary  string           `json:"summary"`
+	Inputs   string           `json:"inputs"`
 }
 type finishRecord struct {
 	Scope     finishPlan                `json:"scope"`
@@ -204,7 +205,7 @@ func finishTask(w *workspace, a finishTaskArgs) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return Object{"choices": []string{"tree", "single", "park"}, "id": a.ID, "title": p.Title, "state": p.State, "descendants": ids, "repositories": p.Repos, "sessions": p.Sessions, "audit": w.auditSummary(a.ID), "blocked": p.Blocked, "pending": rec}, nil
+		return Object{"choices": []string{"tree", "single", "park"}, "id": a.ID, "title": p.Title, "research_topic": p.ResearchTopic, "state": p.State, "descendants": ids, "repositories": p.Repos, "sessions": p.Sessions, "audit": w.auditSummary(a.ID), "blocked": p.Blocked, "pending": rec}, nil
 	}
 	p, e := w.planFinish(a)
 	if e != nil || !a.Confirm {
@@ -309,6 +310,12 @@ func (w *workspace) finishHandover(m closePlan, n handoverNote, turns map[string
 	if e != nil {
 		return doc, e
 	}
+	if mode != "park" {
+		doc.Research, e = w.freezeResearch(t, m.ResearchTopic, &n)
+		if e != nil {
+			return doc, e
+		}
+	}
 	for _, sid := range m.Sessions {
 		n.References = append(n.References, sid+" @ "+turns[sid])
 	}
@@ -316,7 +323,7 @@ func (w *workspace) finishHandover(m closePlan, n handoverNote, turns map[string
 	if e = w.writeHandover(&r, n, scene); e != nil {
 		return doc, e
 	}
-	doc = finishDocument{Path: r.Note, Hash: r.Hash, Summary: n.Progress, Inputs: inputs}
+	doc.Path, doc.Hash, doc.Summary, doc.Inputs = r.Note, r.Hash, n.Progress, inputs
 	return doc, w.verifyFinishNote(doc)
 }
 func (w *workspace) verifyFinishNote(doc finishDocument) error {
@@ -326,6 +333,9 @@ func (w *workspace) verifyFinishNote(doc finishDocument) error {
 	}
 	if hash, err := sumFile(path); err != nil || hash != doc.Hash {
 		return errors.New("交接记忆缺失或已变化，保留现场")
+	}
+	if doc.Research != nil {
+		return w.verifyResearch(path, doc.Research)
 	}
 	return nil
 }

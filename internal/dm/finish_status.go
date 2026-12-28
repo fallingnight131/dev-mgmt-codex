@@ -111,6 +111,10 @@ func finishStatus(w *workspace, a byID) (any, error) {
 		out["stage"] = "not_prepared"
 	}
 	members := Object{}
+	var bindings sessions
+	if e = w.read(sessionsFile, &bindings); e != nil {
+		return nil, e
+	}
 	for _, id := range ids {
 		item, e := w.task(id)
 		if e != nil {
@@ -135,12 +139,27 @@ func finishStatus(w *workspace, a byID) (any, error) {
 			if w.verifyFinishNote(doc) == nil {
 				row["handover"] = "saved"
 				row["path"] = doc.Path
+				if doc.Research != nil {
+					row["research"] = doc.Research
+				}
 			} else {
 				row["handover"] = "changed_or_missing"
 			}
 		}
 		if rec.Proof != "" && slices.Contains([]string{"applying", "done"}, rec.Stage) {
 			row["archive"] = "receipt_recorded"
+		}
+		if item.State == "closed" {
+			var remaining []string
+			for _, x := range bindings.Others {
+				if x.Role == "research" && x.Task == id {
+					remaining = append(remaining, x.ID)
+				}
+			}
+			if len(remaining) > 0 {
+				row["archive"] = "research_pending"
+				row["pending_research_sessions"] = remaining
+			}
 		}
 		repos := Object{}
 		for repo := range item.Repos {

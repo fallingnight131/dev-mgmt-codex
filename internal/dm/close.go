@@ -35,16 +35,17 @@ type retire struct {
 	Removed      bool   `json:"removed"`
 }
 type closePlan struct {
-	Title    string       `json:"title"`
-	Parent   string       `json:"from_task,omitempty" yaml:"from_task,omitempty"`
-	Audit    *auditReport `json:"audit,omitempty"`
-	Plan     string       `json:"plan"`
-	ID       string       `json:"id"`
-	Rev      int          `json:"revision"`
-	Repos    []retire     `json:"repositories"`
-	Sessions []string     `json:"sessions"`
-	Blocked  []string     `json:"blocked"`
-	State    string       `json:"state"`
+	ResearchTopic string       `json:"research_topic,omitempty" yaml:"research_topic,omitempty"`
+	Title         string       `json:"title"`
+	Parent        string       `json:"from_task,omitempty" yaml:"from_task,omitempty"`
+	Audit         *auditReport `json:"audit,omitempty"`
+	Plan          string       `json:"plan"`
+	ID            string       `json:"id"`
+	Rev           int          `json:"revision"`
+	Repos         []retire     `json:"repositories"`
+	Sessions      []string     `json:"sessions"`
+	Blocked       []string     `json:"blocked"`
+	State         string       `json:"state"`
 }
 
 type closePolicy struct {
@@ -177,6 +178,7 @@ func (w *workspace) closePlan(t task) (closePlan, error) {
 
 func (w *workspace) closePlanFor(t task, policy closePolicy) (closePlan, error) {
 	p := closePlan{ID: t.ID, Title: t.Title, Parent: t.Parent, Rev: t.Rev, State: t.State, Blocked: []string{}, Sessions: []string{}, Repos: []retire{}}
+	p.ResearchTopic = t.ResearchTopic
 	if t.State == "closed" {
 		return p, nil
 	}
@@ -220,7 +222,12 @@ func (w *workspace) closePlanFor(t task, policy closePolicy) (closePlan, error) 
 		return p, e
 	}
 	for _, item := range s.Others {
-		if item.Task == t.ID && slices.Contains([]string{"development", "review", "troubleshooting"}, item.Role) {
+		if item.Task == t.ID && slices.Contains([]string{"development", "review", "troubleshooting", "research"}, item.Role) {
+			// Older research tasks had only a session binding. Shared
+			// researchers have no task ID and stay outside this receipt.
+			if item.Role == "research" && len(t.Repos) == 0 && p.ResearchTopic == "" && portable(t.Title) {
+				p.ResearchTopic = t.Title
+			}
 			experiments, err := w.ownedExperiments(item.ID)
 			if err != nil {
 				return p, err

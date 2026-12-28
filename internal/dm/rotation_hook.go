@@ -59,7 +59,7 @@ const dispatchHint = "dev-mgmt：实际启停默认由运维负责，ops route �
 
 const taskChoiceHint = "仅在用户要求新建任务时，用同一弹框确认类型和任务名。类型只列开发任务、调研任务，按意图排序。沿用用户给的名称或建议一个，可直接改名。两项确认后，调研不建开发分支，开发先查高度相关的调研，单独确认代码基线。"
 
-const researchHint = "按主题、编号或路径查阅调研原文和实验，按需引用适用结论。调研资料不决定 Git 起点。已有任务就地吸收，未要求新建时不另开任务。"
+const researchHint = "用 research find 按主题或关键词查找，含已完结任务。按 id 核对当时的快照和适用条件，区分旧交接和现稿。调研资料不决定 Git 起点。已有任务就地吸收，未要求新建时不另开任务。"
 
 // Match only short explicit handoff requests. Never infer one from latency,
 // conversation length, quoted examples or a question about rotation.
@@ -137,12 +137,20 @@ func taskPrompt(prompt string) string {
 	derived := has("基于", "从当前", "派生", "以当前", "为基线", "based on", "derive", "branch from", "from task") || task && has("从", "基線", "基线", "接着")
 	question := has("怎么创建", "如何创建", "怎么新建", "如何新建", "how to create", "how do i create")
 	newTask := task && !question && (mentionsNewTask(s) || derived && has("新任务", "新分支", "branch from"))
-	research := has("调研", "研究成果", "实验结果", "实验结论", "research", "experiment results")
-	if research && has("吸收", "参考", "基于", "复用", "按照", "采用", "借鉴", "查找", "based on", "use ", "apply ") {
+	// A quoted topic has already been removed. Keep the surrounding
+	// request (e.g. “吸收「某某调研」的成果”) without parsing quoted instructions.
+	research := has("调研", "研究成果", "实验结果", "实验结论", "research", "experiment results", " 的成果", " 的结论")
+	if research && has("吸收", "使用", "参考", "基于", "复用", "按照", "采用", "借鉴", "查找", "查一下", "找一下", "搜索", "检索", "based on", "use ", "apply ", "find ", "reuse ") {
 		if newTask {
 			return taskChoiceHint + researchHint
 		}
 		return researchHint
+	}
+	if research && has("结束", "完结", "收尾", "归档", "finish", "close", "archive") {
+		if has("已完结", "已结束", "已归档", "已经完结", "已经结束", "已经归档", "closed", "archived") {
+			return researchHint
+		}
+		return "仅用户要求完结时用 task close，先整理结论、条件、未决项和文件引用，核验完结快照。只归档获授权的独占调研会话，凭真实回执 task archived。咨询不执行。"
 	}
 	if task && has("结束", "完结", "收尾", "回收", "归档", "finish", "close", "archive") {
 		return "结束任务先 task close 核对影响和用户选择，提取记忆，核实归档后 task archived 再回收。咨询不执行。"

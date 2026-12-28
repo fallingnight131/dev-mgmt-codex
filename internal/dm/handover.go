@@ -38,6 +38,7 @@ func transfer(w *workspace, in transferArgs) (any, error) {
 }
 
 type historical struct {
+	Release  bool     `json:"release_closed_research,omitempty" yaml:"release_closed_research,omitempty"`
 	Session  string   `json:"session"`
 	State    string   `json:"state"`
 	Revision int      `json:"revision"`
@@ -79,6 +80,15 @@ func historySession(w *workspace, in historical) (any, error) {
 		history = map[string]historical{}
 	}
 	old := history[in.Session]
+	// A previous run may have persisted the desktop receipt and stopped
+	// before removing the legacy binding. Only that exact proof may resume.
+	if old.Release && old.Session == in.Session && old.State == "already_archived" && in.Release && in.Clear && in.State == old.State &&
+		in.Receipt == old.Receipt && in.Cursor == old.Cursor && slices.Equal(in.Tasks, old.Tasks) {
+		if s.find(in.Session).ID == "" {
+			return old, nil
+		}
+		return old, w.releaseResearch(s, old)
+	}
 	if e := stale(in.Revision, old.Revision); e != nil {
 		return old, e
 	}
@@ -130,7 +140,18 @@ func historySession(w *workspace, in historical) (any, error) {
 	if in.State == "already_archived" && strings.TrimSpace(in.Receipt) == "" {
 		return nil, errors.New("请提供平台已归档状态")
 	}
-	if in.Clear || in.State == "archived" || in.State == "already_archived" {
+	if in.Release {
+		if !in.Clear || !slices.Contains([]string{"verified", "already_archived"}, in.State) {
+			return old, errors.New("旧调研会话先核实交接，再登记已归档回执")
+		}
+		if in.State == "already_archived" && (!old.Release || old.State != "verified" || old.Cursor != in.Cursor ||
+			!slices.Equal(old.Tasks, in.Tasks) || !slices.Equal(old.Facts, in.Facts) || old.Evidence != in.Evidence || old.Path != in.Path) {
+			return old, errors.New("请先复核同一调研会话、最后轮次和交接依据")
+		}
+		if e := w.checkClosedResearch(s, in); e != nil {
+			return old, e
+		}
+	} else if in.Clear || in.State == "archived" || in.State == "already_archived" {
 		if s.find(in.Session).ID != "" {
 			return nil, errors.New("保留当前长期会话和仍绑定的工作会话")
 		}
@@ -138,7 +159,42 @@ func historySession(w *workspace, in historical) (any, error) {
 	in.At = now()
 	in.Revision++
 	history[in.Session] = in
-	return in, w.save(file, history)
+	if err := w.save(file, history); err != nil {
+		return in, err
+	}
+	if in.Release && in.State == "already_archived" {
+		return in, w.releaseResearch(s, in)
+	}
+	return in, nil
+}
+
+func (w *workspace) checkClosedResearch(s sessions, in historical) error {
+	x := s.find(in.Session)
+	if x.Role != "research" || x.Task == "" || len(in.Tasks) != 1 || in.Tasks[0] != x.Task {
+		return errors.New("只可补办已完结任务独占的调研会话")
+	}
+	t, err := w.task(x.Task)
+	if err != nil || t.State != "closed" {
+		return errors.New("调研任务尚未完结")
+	}
+	if err = w.guardRotation("task archived"); err != nil {
+		return err
+	}
+	if ex, err := w.ownedExperiments(x.ID); err != nil || len(ex) != 0 {
+		return errors.New("请先核实并收尾实验工作树")
+	}
+	if err = w.runIdle(x.ID); err != nil {
+		return err
+	}
+	return w.pictureClear(x)
+}
+
+func (w *workspace) releaseResearch(s sessions, in historical) error {
+	if err := w.checkClosedResearch(s, in); err != nil {
+		return err
+	}
+	s.Others = slices.DeleteFunc(s.Others, func(x session) bool { return x.ID == in.Session })
+	return w.save(sessionsFile, s)
 }
 
 type experiment struct {

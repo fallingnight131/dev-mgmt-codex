@@ -38,16 +38,17 @@ type taskRepo struct {
 	Remotes       map[string]string `json:"remote_hashes,omitempty" yaml:"remote_hashes,omitempty"`
 }
 type task struct {
-	Parent  string               `json:"from_task,omitempty" yaml:"from_task,omitempty"`
-	ID      string               `json:"id"`
-	Title   string               `json:"title"`
-	State   string               `json:"state"`
-	Rev     int                  `json:"revision" yaml:"revision"`
-	Updated string               `json:"updated"`
-	Depends []string             `json:"depends_on" yaml:"depends_on"`
-	Issues  []string             `json:"issues"`
-	Repos   map[string]*taskRepo `json:"repositories" yaml:"repositories"`
-	Summary string               `json:"summary"`
+	ResearchTopic string               `json:"research_topic,omitempty" yaml:"research_topic,omitempty"`
+	Parent        string               `json:"from_task,omitempty" yaml:"from_task,omitempty"`
+	ID            string               `json:"id"`
+	Title         string               `json:"title"`
+	State         string               `json:"state"`
+	Rev           int                  `json:"revision" yaml:"revision"`
+	Updated       string               `json:"updated"`
+	Depends       []string             `json:"depends_on" yaml:"depends_on"`
+	Issues        []string             `json:"issues"`
+	Repos         map[string]*taskRepo `json:"repositories" yaml:"repositories"`
+	Summary       string               `json:"summary"`
 }
 type byID struct {
 	ID string `json:"id"`
@@ -179,17 +180,18 @@ type repoRequest struct {
 	AdoptHead  string   `json:"adopt_head,omitempty"`
 }
 type createTaskArgs struct {
-	Parent       string                 `json:"from_task,omitempty"`
-	Plan         string                 `json:"plan,omitempty"`
-	NonCode      bool                   `json:"non_code"`
-	ID           string                 `json:"id"`
-	Title        string                 `json:"title"`
-	Owner        string                 `json:"owner"`
-	Requirements string                 `json:"requirements"`
-	Repos        map[string]repoRequest `json:"repositories"`
-	Depends      []string               `json:"depends_on"`
-	Issues       []string               `json:"issues"`
-	Confirm      bool                   `json:"confirm"`
+	ResearchTopic string                 `json:"research_topic,omitempty"`
+	Parent        string                 `json:"from_task,omitempty"`
+	Plan          string                 `json:"plan,omitempty"`
+	NonCode       bool                   `json:"non_code"`
+	ID            string                 `json:"id"`
+	Title         string                 `json:"title"`
+	Owner         string                 `json:"owner"`
+	Requirements  string                 `json:"requirements"`
+	Repos         map[string]repoRequest `json:"repositories"`
+	Depends       []string               `json:"depends_on"`
+	Issues        []string               `json:"issues"`
+	Confirm       bool                   `json:"confirm"`
 }
 
 func (w *workspace) dev(id, taskID string) error {

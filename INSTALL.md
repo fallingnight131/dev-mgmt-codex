@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.14.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.15.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.14.0_windows_amd64.zip` | `dev-mgmt_0.14.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.14.0_darwin_amd64.zip` | `dev-mgmt_0.14.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.14.0_linux_amd64.zip` | `dev-mgmt_0.14.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.15.0_windows_amd64.zip` | `dev-mgmt_0.15.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.15.0_darwin_amd64.zip` | `dev-mgmt_0.15.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.15.0_linux_amd64.zip` | `dev-mgmt_0.15.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -129,6 +129,10 @@ codex plugin list --marketplace dev-mgmt-codex --json
 v0.12.0 移除了 `PostCompact`。安装后在项目外用实际安装副本检查 `doctor hooks`，看两项各自的状态。信任状态由客户端决定。仍加载旧版的长会话先刷新插件或重启客户端，核对版本和生效的技能。
 
 ### 旧工作区兼容
+
+**v0.15.0 支持[调研完结和跨会话检索](README.md#完结调研后如何找回当时的成果)。** 升级后直接在原工作区使用。无需重新初始化、重写 `AGENTS.md`、重建索引或搬迁文档。首次完结时，旧调研任务可按实际目录名补充主题，列出需要保留的附件和实验文件。旧交接、主题文档、根目录的调研与验证文档按需查阅，缺少历史版本时会标明。自定义位置的资料仍可直接指定路径。
+
+升级不会自动归档、解绑或删除会话。旧任务已完结但专属调研会话仍在时，主会话可按[补办步骤](plugins/dev-mgmt/skills/workspace/references/tasks.md#完结调研任务)核对交接并在授权后归档。回退前先处理未完成的交接，并保留完整工作区及 `.dev-mgmt/`。旧版本可以按路径读取留存文件，不支持新检索命令。
 
 **v0.14.0 更新了[新建任务流程](README.md#新建任务时确认类型和名称)和[调研成果复用](README.md#在开发任务中复用调研成果)。** 新建时由 Agent 一次确认类型和名称。已有任务、分支、实验轮次和调研文档继续原位使用，无需重新初始化或补填类型。旧的无代码记录保留原用途。更新插件不会重写项目的 `AGENTS.md`。若自定义规则要求直接创建分支，先与用户对齐有冲突的步骤。两个 Hook 的职责不变，更新后按实际信任状态检查。
 

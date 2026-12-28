@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const Version = "0.14.0"
+const Version = "0.15.0"
 
 type Object = map[string]any
 type empty struct{}
@@ -129,6 +129,7 @@ var actions = map[string]handler{
 	"preview stop":           command(stopWatch),
 	"preview watch":          command(watchPreview),
 	"repo inspect":           command(inspectRepo),
+	"research find":          command(findResearch),
 	"research write":         command(research),
 	"rotation check":         command(checkRotation),
 	"rotation decide":        command(decideRotation),
