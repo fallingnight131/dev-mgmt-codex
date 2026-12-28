@@ -76,7 +76,7 @@ func (w *workspace) updateInstance(r runtimeStatus) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if r.Hold != "" || active == t.ID || active == "legacy" {
+	if r.Hold != "" || active[t.ID] || active["legacy"] {
 		return "frozen", nil
 	}
 	_, a, e := w.trusted(t.Profile)

@@ -25,7 +25,10 @@ func (w *workspace) saveLive(r runtimeStatus) error {
 	return w.save(instancesFile, live)
 }
 
-func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instances, active string) (opsSpec, trust, []resourceIssue, error) {
+func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instances, active map[string]bool) (opsSpec, trust, []resourceIssue, error) {
+	return w.prepareTarget(t, stop, restart, false, live, active)
+}
+func (w *workspace) prepareTarget(t runTarget, stop, restart, switching bool, live instances, active map[string]bool) (opsSpec, trust, []resourceIssue, error) {
 	s, a, e := w.trusted(t.Profile)
 	if e != nil {
 		return s, a, nil, e
@@ -43,10 +46,15 @@ func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instan
 		return s, a, nil, errors.New("SETUP_REQUIRED 请为所选实例配置工作区服务，先 ops discover，禁止直接调用历史脚本")
 	}
 	old := live[t.ID]
-	if old.Version != "" && (old.Config != s.Hash || fingerprint(old.Run.Target) != fingerprint(t)) {
+	if switching {
+		if old.Run == nil || len(old.Run.Direct) == 0 || t.Fixed || old.Profile != t.Profile || !slices.Equal(t.Services, old.Run.Target.Services) {
+			return s, a, nil, errors.New("切换工作树需要相同的本地运行方案及服务范围")
+		}
+	}
+	if old.Version != "" && (old.Config != s.Hash || !switching && fingerprint(old.Run.Target) != fingerprint(t)) {
 		return s, a, nil, errors.New("实例绑定或配置已变化，请先核实原运行方案")
 	}
-	if old.Hold != "" || active == "legacy" || active == t.ID {
+	if old.Hold != "" || active["legacy"] || active[t.ID] {
 		return s, a, nil, fmt.Errorf("FROZEN 实例 %s 已由人工联调或验收占用", t.ID)
 	}
 	s.Run = &instanceRun{Target: t, Direct: map[string]string{}, Directories: map[string]string{}, Ports: map[string]int{}}
@@ -71,6 +79,9 @@ func (w *workspace) prepareInstance(t runTarget, stop, restart bool, live instan
 		return s, a, nil, errors.New("仅工作树实时运行可开启监听")
 	}
 	e = w.instanceCode(s.Run, need)
+	if switching && e == nil && len(s.Run.Direct) != len(need) {
+		return s, a, nil, errors.New("新目标无法直接运行，请单独准备固定版本")
+	}
 	s.Run.Target = t
 	return s, a, nil, e
 }
@@ -100,9 +111,12 @@ func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
 	if e != nil {
 		return sc, e
 	}
-	for _, t := range targets {
-		unit := opsPlanArgs{Profile: t.Profile, Stop: a.Action == "stop"}
-		s, trust, issues, e := w.prepareInstance(t, unit.Stop, a.Action == "restart", live, active)
+	for index, t := range targets {
+		unit := opsPlanArgs{Profile: t.Profile, Stop: a.Action == "stop", Action: a.Action, Only: a.Only, Compatible: a.Compatible, Delegate: a.Delegate}
+		if (unit.Action == "start" || unit.Action == "") && live[t.ID].Version != "" && (len(a.Targets) == 0 || a.Targets[index].Source.Kind == "") {
+			unit.Action = "restore"
+		}
+		s, trust, issues, e := w.prepareTarget(t, unit.Stop, unit.keepVersion(), unit.Action == "switch", live, active)
 		if e != nil {
 			return sc, e
 		}
@@ -113,9 +127,12 @@ func (w *workspace) planInstances(a opsPlanArgs) (scope, error) {
 			}
 			continue
 		}
+		if e = unit.validateSelection(s, live[t.ID]); e != nil {
+			return sc, e
+		}
 		if a.Action == "restart" {
 			for _, n := range s.Order {
-				if s.Services[n].Update != "reuse" {
+				if s.Services[n].Update != "reuse" && unit.selected(n, s.Services[n]) && live[t.ID].Services[n].State != "stopped" {
 					unit.Restart = append(unit.Restart, n)
 				}
 			}
@@ -180,7 +197,7 @@ func (w *workspace) executionSpec(sc scope) (opsSpec, trust, error) {
 	if e != nil {
 		return opsSpec{}, trust{}, e
 	}
-	spec, a, conflicts, e := w.prepareInstance(sc.Run.Target, sc.Args.Stop, len(sc.Args.Restart) > 0, live, active)
+	spec, a, conflicts, e := w.prepareTarget(sc.Run.Target, sc.Args.Stop, sc.Args.keepVersion(), sc.Args.Action == "switch", live, active)
 	if len(conflicts) > 0 {
 		e = errors.New("PLAN_CHANGED 资源占用已变化")
 	}

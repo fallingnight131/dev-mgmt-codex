@@ -16,12 +16,39 @@ func mockInstance(in hookInput, enc *json.Encoder) error {
 	}
 	path := "running-" + id + "-" + in.Service
 	scenario, _ := os.ReadFile("scenario-" + id)
+	if id == "stack" && in.Action != "probe" {
+		f, e := os.OpenFile("actual-calls", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if e != nil {
+			return e
+		}
+		_, e = fmt.Fprintf(f, "%s %s\n", in.Service, in.Action)
+		f.Close()
+		if e != nil {
+			return e
+		}
+	}
 	switch in.Action {
+	case "build":
+		if string(scenario) == "build fail" || in.Directories["web"] == "" || in.BuildKey == "" {
+			return fmt.Errorf("bad build")
+		}
+		path := "artifacts/builds/" + in.Service + "-" + in.BuildKey + "-" + in.Lease
+		if e := os.MkdirAll("artifacts/builds", 0700); e != nil {
+			return e
+		}
+		if e := os.WriteFile(path, []byte(in.BuildKey), 0600); e != nil {
+			return e
+		}
+		return enc.Encode(buildOutput{path, digest([]byte(in.BuildKey))})
 	case "probe":
 		b, e := os.ReadFile(path)
 		p := probe{State: "absent"}
 		if e == nil {
 			p = probe{State: "healthy", Resource: path, Owner: id, Revision: string(b), URL: fmt.Sprintf("http://127.0.0.1:%d", in.Port)}
+		}
+		if id == "stack" && in.Service == "web" && e == nil {
+			d, _ := os.ReadFile("web-root")
+			p.Directory = string(d)
 		}
 		if string(scenario) == "foreign" {
 			p.State = "healthy"
@@ -56,6 +83,20 @@ func mockInstance(in hookInput, enc *json.Encoder) error {
 			Dependencies map[string]serviceEndpoint `json:"dependencies"`
 		}{p, in.Uses, in.Port, in.Dependencies})
 	case "start", "reload", "deploy":
+		if id == "stack" && in.Service == "web" {
+			if e := os.WriteFile("web-root", []byte(in.Directories["web"]), 0600); e != nil {
+				return e
+			}
+		}
+		if id == "stack" && in.Service == "api" {
+			if in.Output == nil {
+				return fmt.Errorf("missing artifact")
+			}
+			data, e := os.ReadFile(in.Output.Path)
+			if e != nil || string(data) != in.BuildKey {
+				return fmt.Errorf("artifact mismatch")
+			}
+		}
 		if string(scenario) == "record runtime" {
 			if err := os.WriteFile("runtime-"+id+"-"+in.Service, []byte(strings.Join([]string{in.Runtime, in.Mode, in.Database, in.Host}, "/")), 0600); err != nil {
 				return err

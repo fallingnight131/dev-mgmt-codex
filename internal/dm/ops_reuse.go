@@ -69,7 +69,7 @@ func (w *workspace) reviewProfile(s opsSpec) profileReview {
 func (s opsSpec) needsBuild() bool {
 	for _, n := range s.Order {
 		b := s.Placements[n]
-		if b.Source == "workspace" && (s.Hosts[b.Host].Kind != "local" || s.Services[n].Update == "build_and_restart") {
+		if b.Source == "workspace" && (s.Hosts[b.Host].Kind != "local" || s.Services[n].Update == "build_and_restart" && s.Services[n].Launch != "artifact") {
 			return true
 		}
 	}

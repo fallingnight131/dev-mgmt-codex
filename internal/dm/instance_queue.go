@@ -10,7 +10,7 @@ import (
 // endpoint. Scheduling never logs in, deploys, or takes over another user.
 func (w *workspace) nextAcceptance(a acceptance) (Object, error) {
 	out := Object{"state": "empty", "queued": len(a.Queue)}
-	if a.Active != nil {
+	if a.full(w.Config.Acceptance.Max) {
 		out["state"] = "busy"
 		out["batch"] = a.Active.ID
 		out["instance_id"] = a.Active.Instance
@@ -30,6 +30,8 @@ func (w *workspace) nextAcceptance(a acceptance) (Object, error) {
 			item["reason"] = "旧请求需确认固定实例，将请求 ID 加入 acceptance start 的 requests"
 		case r.Version == "" || r.Profile != req.Profile:
 			item["reason"] = "等待目标实例和运行方案"
+		case a.frozenIDs()[req.Instance]:
+			item["reason"] = "该实例正在验收中"
 		case r.Hold != "":
 			item["reason"] = "人工占用中"
 		case len(r.Run.Direct) > 0:
@@ -39,9 +41,11 @@ func (w *workspace) nextAcceptance(a acceptance) (Object, error) {
 		case req.Version != "" && req.Version != r.Version:
 			item["reason"] = "等待指定版本"
 		default:
-			if !runsTask(r.Run, req.Task) {
+			if e := w.parallelCheck(a, r.Run); e != nil {
+				item["reason"] = e.Error()
+			} else if !runsTask(r.Run, req.Task) {
 				item["reason"] = "实例未包含该任务"
-			} else if conflicts := live.issues(r.Run, "", true); len(conflicts) > 0 {
+			} else if conflicts := live.issues(r.Run, a.frozenIDs(), true); len(conflicts) > 0 {
 				item["reason"] = "资源占用中"
 				item["issues"] = conflicts
 			} else {
@@ -142,7 +146,16 @@ func (w *workspace) batchVersion(in *startBatch) (*instanceRun, error) {
 	if r.Version == "" || r.Hold != "" || len(r.Run.Direct) > 0 {
 		return nil, errors.New("请先释放人工占用并在目标实例运行固定版本，禁止直接冻结实时工作树")
 	}
-	if x := live.issues(r.Run, "", true); len(x) > 0 {
+	for _, svc := range r.Services {
+		if svc.Retained || svc.State == "stopped" {
+			return nil, errors.New("有保留旧版或停用的服务，请核实验收范围")
+		}
+	}
+	active, e := w.activeInstance()
+	if e != nil {
+		return nil, e
+	}
+	if x := live.issues(r.Run, active, true); len(x) > 0 {
 		return nil, fmt.Errorf("等待 %s 释放 %s", x[0].Owner, x[0].Resource.Kind)
 	}
 	if in.Profile == "" {

@@ -15,8 +15,13 @@ type applyOpsArgs struct {
 }
 
 func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
-	if e := w.runtimeOwner(); e != nil {
+	if e := member(w); e != nil {
 		return nil, e
+	}
+	if in.ID == "" {
+		if e := w.runtimeOwner(); e != nil {
+			return nil, e
+		}
 	}
 	if e := valid(in.ID); e != nil {
 		return nil, e
@@ -25,8 +30,16 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 	if e := w.read("state/operations/deployments/"+in.ID+".yaml", &d); e != nil {
 		return nil, e
 	}
+	if e := w.executorFor(d.Scope.Args); e != nil {
+		return nil, e
+	}
 	if d.ID != in.ID || d.State != "planned" || fingerprint(d.Scope) != d.Key {
 		return nil, errors.New("计划已使用、失效或内容异常，需重新计划")
+	}
+	if id := d.Scope.Args.Request; id != "" {
+		if saved, e := w.requestPlan(id); e != nil || saved == nil || saved.ID != d.ID {
+			return nil, errors.New("请求未登记或已变化，请先核实实例")
+		}
 	}
 	if d.Planner != w.Actor || d.CLI != Version {
 		return nil, errors.New("计划来自其他会话或旧版本，请由当前运维重新计划并核对授权")
@@ -35,7 +48,7 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 		d.State = in.Decision
 		return d, d.save(w)
 	}
-	if in.Decision != "" && in.Decision != "apply" {
+	if in.Decision != "" && in.Decision != "apply" && in.Decision != "prebuild" {
 		return nil, errors.New("无效的部署选择")
 	}
 	slices.Sort(in.Hosts)
@@ -44,6 +57,9 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 	}
 	if d.Scope.Run != nil {
 		return nil, errors.New("子计划不能单独执行")
+	}
+	if in.Decision == "prebuild" {
+		return w.prebuild(&d)
 	}
 	if len(d.Scope.Units) > 0 {
 		return w.applyInstances(&d)
@@ -57,14 +73,17 @@ func applyOperations(w *workspace, in applyOpsArgs) (any, error) {
 	}
 	return result, nil
 }
-func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err error) {
+func (w *workspace) executeDeployment(d *deployment) (runtimeStatus, error) {
+	return w.executeChecked(d, false)
+}
+func (w *workspace) executeChecked(d *deployment, freshlyPlanned bool) (result runtimeStatus, err error) {
 	d.State = "checking"
 	if err = d.save(w); err != nil {
 		return result, err
 	}
 	defer func() {
 		if err != nil {
-			if d.State == "checking" {
+			if d.State == "checking" || d.State == "building" && (d.LeaseState == "" || d.LeaseState == "released") {
 				d.State = "invalidated"
 			} else if d.State != "rolled_back" {
 				d.State = "failed"
@@ -86,12 +105,23 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	if e != nil {
 		return result, e
 	}
-	fresh, v, e := w.planScope(sc.Args, spec, a)
-	if e != nil {
-		return result, e
-	}
-	if fingerprint(fresh) != d.Key || len(fresh.Blocked) > 0 {
-		return result, errors.New("PLAN_CHANGED 目标状态、配置、占用、候选或构建产物已变化")
+	// The enclosing instance request has just replanned under the same
+	// lock. Later units still need a fresh check after their siblings ran.
+	var v *version
+	if freshlyPlanned && sc.Run != nil {
+		if spec.Hash != sc.Config || fingerprint(spec.Run) != fingerprint(sc.Run) {
+			return result, errors.New("PLAN_CHANGED 服务来源或配置已变化")
+		}
+		v = &spec.Run.Code
+	} else {
+		fresh, version, e := w.planScope(sc.Args, spec, a)
+		if e != nil {
+			return result, e
+		}
+		if fingerprint(fresh) != d.Key || len(fresh.Blocked) > 0 {
+			return result, errors.New("PLAN_CHANGED 目标状态、配置、占用、候选或构建产物已变化")
+		}
+		v = version
 	}
 	previous, e := w.liveRecord(sc.Run)
 	if e != nil {
@@ -107,27 +137,9 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	if e = d.save(w); e != nil {
 		return result, e
 	}
-	inputs := map[string]hookInput{}
-	for _, id := range sc.Order {
-		j := sc.Jobs[id]
-		in := hookInput{Service: id, Action: j.Action, Preview: v.ID, Heads: v.Heads, Revision: j.Revision, Previous: j.Before.Revision, Resource: j.Before.Resource, Lease: d.ID, Output: j.Output}
-		if j.Build {
-			build := in
-			build.Action = "build"
-			var output buildOutput
-			if e = w.hook(spec, build, &output); e != nil {
-				return result, e
-			}
-			if e = w.checkOutput(output); e != nil {
-				return result, e
-			}
-			if e = w.save(buildFile(id, j.Revision), output); e != nil {
-				return result, e
-			}
-			in.Output = &output
-			d.Results[id] = "built"
-		}
-		inputs[id] = in
+	inputs, e := w.buildInputs(d, spec, v)
+	if e != nil {
+		return result, e
 	}
 	if sc.Run != nil && len(sc.Shared) > 0 {
 		d.LeaseState = "acquiring"
@@ -166,6 +178,9 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		if e != nil || got != sc.Jobs[id].Before {
 			return result, fmt.Errorf("PLAN_CHANGED 服务 %s 实际状态已变动", id)
 		}
+		if sc.Jobs[id].Action == "start" && spec.offlinePortTaken(id, got) {
+			return result, fmt.Errorf("PLAN_CHANGED 服务 %s 离线期间端口被占用，原入口未切换", id)
+		}
 		if o := inputs[id].Output; o != nil {
 			if e = w.checkOutput(*o); e != nil {
 				return result, e
@@ -177,6 +192,9 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		if err != nil || checked.Hash != spec.Hash || fingerprint(checked.Run) != fingerprint(sc.Run) {
 			return result, errors.New("PLAN_CHANGED 准备期间内容、资源或运行约束变化，请重新计划")
 		}
+	}
+	if e = w.saveOutputs(sc, inputs); e != nil {
+		return result, e
 	}
 	if sc.Run != nil && previous.Version != "" {
 		if e = w.verifyInstance(previous.Run); e != nil {
@@ -257,6 +275,11 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 	for _, id := range sc.Order {
 		in := inputs[id]
 		j := sc.Jobs[id]
+		if j.Action == "off" {
+			result.Services[id] = previous.Services[id]
+			d.Results[id] = "off"
+			continue
+		}
 		if j.Action != "reuse" {
 			touched = append(touched, id)
 			d.Results[id] = "applying"
@@ -271,24 +294,33 @@ func (w *workspace) executeDeployment(d *deployment) (result runtimeStatus, err 
 		if e != nil {
 			return result, rollback(e)
 		}
-		if sc.Args.Stop {
+		if sc.Args.Stop && (len(sc.Args.Only) == 0 || slices.Contains(sc.Args.Only, id)) {
 			if spec.Services[id].Update != "reuse" && after.State != "absent" {
 				return result, rollback(fmt.Errorf("服务 %s 未停止", id))
+			}
+			if len(sc.Args.Only) > 0 {
+				rec := previous.Services[id]
+				rec.State = "stopped"
+				rec.Managed = false
+				rec.URL = ""
+				rec.Resource = ""
+				rec.StartedAt = ""
+				result.Services[id] = rec
 			}
 			d.Results[id] = j.Action
 			continue
 		}
-		if after.State != "healthy" || after.Revision != j.Revision {
+		if j.Action == "reuse" && !sameResource(after, j.Before) || after.State != "healthy" || after.Revision != j.Revision || !watchMatches(after, spec.Services[id], sc.Run) {
 			return result, rollback(fmt.Errorf("服务 %s 版本或健康检查失败", id))
 		}
 		managed := j.Action != "reuse" || previous.Services[id].Managed && previous.Services[id].Resource == after.Resource
 		if spec.Services[id].Update == "reuse" {
 			managed = false
 		}
-		result.Services[id] = serviceStatus{Runtime: j.Runtime, Resource: after.Resource, Managed: managed, State: after.State, Revision: after.Revision, Target: j.Host, URL: after.URL, At: now()}
+		result.Services[id] = serviceStatus{StartedAt: after.StartedAt, BuildKey: j.BuildKey, Source: j.Source, Retained: j.Retained, Runtime: j.Runtime, Resource: after.Resource, Managed: managed, State: after.State, Revision: after.Revision, Target: j.Host, URL: after.URL, At: now()}
 		d.Results[id] = j.Action
 	}
-	if sc.Args.Stop {
+	if sc.Args.Stop && len(sc.Args.Only) == 0 {
 		result.Version = ""
 	}
 	if sc.Run != nil {
@@ -310,5 +342,5 @@ func sameResource(a, b probe) bool {
 	if a.State == "absent" && b.State == "absent" {
 		return true
 	}
-	return a.Runtime == b.Runtime && a.State == b.State && a.Resource == b.Resource && a.Revision == b.Revision && a.Owner == b.Owner && a.URL == b.URL
+	return a.Runtime == b.Runtime && a.State == b.State && a.Resource == b.Resource && a.Revision == b.Revision && a.Owner == b.Owner && a.URL == b.URL && a.Directory == b.Directory && a.StartedAt == b.StartedAt
 }

@@ -44,6 +44,7 @@ type batch struct {
 	Results  map[string]outcome      `json:"results"`
 }
 type acceptance struct {
+	Parallel  []*batch `json:"parallel,omitempty" yaml:"parallel,omitempty"`
 	Queue     []queued `json:"queue"`
 	Active    *batch   `json:"active,omitempty" yaml:"active,omitempty"`
 	Completed []string `json:"completed,omitempty"`
@@ -52,6 +53,18 @@ type acceptance struct {
 func (w *workspace) acceptance() (acceptance, error) {
 	a := acceptance{Queue: []queued{}}
 	e := optional(w.read(acceptanceFile, &a))
+	if e == nil && len(a.Parallel) > 0 {
+		if a.Active == nil || len(a.Parallel) >= w.Config.Acceptance.Max {
+			return a, errors.New("并行验收仍在进行，请恢复对应并发设置")
+		}
+		seen, ids := map[string]bool{}, map[string]bool{}
+		for _, b := range a.batches() {
+			if b == nil || valid(b.ID) != nil || ids[b.ID] || !validInstanceID(b.Instance) || seen[b.Instance] {
+				return a, errors.New("并行批次登记异常，请核实实例")
+			}
+			seen[b.Instance], ids[b.ID] = true, true
+		}
+	}
 	return a, e
 }
 func (w *workspace) taskRole(t task, roles ...string) error {
@@ -137,8 +150,8 @@ func requestAcceptance(w *workspace, r request) (any, error) {
 			return nil, errors.New("请求已排队")
 		}
 	}
-	if a.Active != nil {
-		for _, item := range a.Active.Tasks {
+	for _, b := range a.batches() {
+		for _, item := range b.Tasks {
 			if item.Request.ID == r.ID {
 				return nil, errors.New("请求已在验收中")
 			}
@@ -164,7 +177,7 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if a.Active != nil {
+	if a.full(w.Config.Acceptance.Max) || a.frozenIDs()[in.Instance] {
 		return nil, fmt.Errorf("FROZEN %s 批次未结束", a.Active.ID)
 	}
 	if len(a.Queue) == 0 {
@@ -172,6 +185,9 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	}
 	instance, e := w.batchVersion(&in)
 	if e != nil {
+		return nil, e
+	}
+	if e = w.parallelCheck(a, instance); e != nil {
 		return nil, e
 	}
 	v := &instance.Code
@@ -272,6 +288,9 @@ func beginAcceptance(w *workspace, in startBatch) (any, error) {
 	if e = w.save(prefix+"manifest.yaml", b); e != nil {
 		return nil, e
 	}
+	if a.Active != nil {
+		a.Parallel = append(slices.Clone(a.Parallel), a.Active)
+	}
 	a.Active = &b
 	if len(b.Pinned) == 0 {
 		return a, w.save(acceptanceFile, a)
@@ -341,8 +360,8 @@ func resultAcceptance(w *workspace, in resultArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	b := a.Active
-	if b == nil || b.ID != in.Batch {
+	b := a.byBatch(in.Batch)
+	if b == nil {
 		return nil, errors.New("验收批次不匹配")
 	}
 	if b.Phase != "" {
@@ -419,8 +438,8 @@ func finishAcceptance(w *workspace, in finishArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	b := a.Active
-	if b == nil || b.ID != in.Batch || !in.JobsStopped {
+	b := a.byBatch(in.Batch)
+	if b == nil || !in.JobsStopped {
 		return nil, errors.New("需核实活动批次及作业已经停止")
 	}
 	if b.Phase == "pinning" && !in.Interrupt {
@@ -497,7 +516,7 @@ func finishAcceptance(w *workspace, in finishArgs) (any, error) {
 		}
 	}
 	a.Completed = append(a.Completed, b.ID)
-	a.Active = nil
+	a.removeBatch(b.ID)
 	if e = w.save(acceptanceFile, a); e != nil {
 		return nil, e
 	}

@@ -31,6 +31,8 @@ type runTarget struct {
 	Watch     bool      `json:"watch,omitempty" yaml:"watch,omitempty"`
 }
 type instanceRun struct {
+	// Only used during planning. Never trust a persisted list of dirty files.
+	working     map[string]map[string]string
 	Target      runTarget         `json:"target"`
 	Code        version           `json:"code"`
 	Direct      map[string]string `json:"direct,omitempty" yaml:"direct,omitempty"`
@@ -270,13 +272,14 @@ func (w *workspace) choices() (runChoices, error) {
 }
 
 func resolveOperations(w *workspace, a opsPlanArgs) (any, error) {
-	if e := w.runtimeOwner(); e != nil {
+	if e := member(w); e != nil {
 		return nil, e
 	}
 	c, e := w.choices()
 	if e != nil {
 		return nil, e
 	}
+	a = a.resumeCandidate(c.Current)
 	if len(a.Targets) == 0 {
 		for _, p := range c.Profiles {
 			if p.RuntimeState != "configured" {
@@ -372,7 +375,8 @@ func (w *workspace) resolveSource(t runTarget, action string, live instances) (r
 }
 
 func (w *workspace) resolveTargets(a opsPlanArgs, live instances) ([]runTarget, error) {
-	if len(a.Targets) == 0 || !slices.Contains([]string{"", "start", "stop", "restart", "update"}, a.Action) || a.Profile != "" || a.Stop || len(a.Restart) > 0 || a.Request != "" && valid(a.Request) != nil || safeObject(a) != nil {
+	a = a.resumeCandidate(live)
+	if len(a.Targets) == 0 || !slices.Contains([]string{"", "start", "restore", "stop", "restart", "update", "rebuild", "switch"}, a.Action) || a.Profile != "" || a.Stop || len(a.Restart) > 0 || a.Request != "" && valid(a.Request) != nil || safeObject(a) != nil {
 		return nil, errors.New("请明确指定实例列表、动作及脱敏方案，勿与旧版全局参数混用")
 	}
 	if a.Choice != "" {
@@ -388,7 +392,10 @@ func (w *workspace) resolveTargets(a opsPlanArgs, live instances) ([]runTarget, 
 	var targets []runTarget
 	for _, t := range a.Targets {
 		old := live[t.ID]
-		if a.Action == "stop" || a.Action == "restart" || a.Action == "update" || t.Source.Kind == "" {
+		if a.Action == "switch" && (old.Version == "" || t.Source.Kind == "") {
+			return nil, errors.New("切换需明确原实例及新代码来源")
+		}
+		if a.Action == "stop" || a.Action == "restart" || a.Action == "restore" || a.Action == "update" || t.Source.Kind == "" {
 			if old.Run == nil || old.Version == "" || fingerprint(t) != fingerprint(runTarget{ID: t.ID}) {
 				return nil, errors.New("操作已有实例时仅填写正在运行的 instance_id")
 			}
@@ -424,7 +431,7 @@ func (w *workspace) resolveTargets(a opsPlanArgs, live instances) ([]runTarget, 
 			if t.ID == "" {
 				t.ID = "run-" + fingerprint(t)[:12]
 			}
-			if old = live[t.ID]; old.Version != "" && fingerprint(t) != fingerprint(old.Run.Target) {
+			if old = live[t.ID]; a.Action != "switch" && old.Version != "" && fingerprint(t) != fingerprint(old.Run.Target) {
 				return nil, fmt.Errorf("实例 %s 正在运行另一套配置，请保留或明确停止后切换", t.ID)
 			}
 		}

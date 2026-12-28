@@ -179,7 +179,7 @@ func TestInstanceReadOnlyResolution(t *testing.T) {
 	_, e = w.selectVersion(opsPlanArgs{Stop: true}, opsSpec{}, &scope{})
 	wantError(t, e, "独立实例")
 	live["one"].Run.Claims = nil
-	_, _, _, e = w.prepareInstance(one, false, false, live, "")
+	_, _, _, e = w.prepareInstance(one, false, false, live, nil)
 	wantError(t, e, "资源")
 	configureInstance(t, w, []string{"web"}, []resourceUse{{"sso", "different", "exclusive", ""}}, 0)
 	_, e = w.planInstances(opsPlanArgs{Targets: []runTarget{one}})
@@ -189,7 +189,7 @@ func TestInstanceReadOnlyResolution(t *testing.T) {
 	if ready(one) != "blocked" {
 		t.Fatal("unconfigured profile")
 	}
-	_, _, _, e = w.prepareInstance(one, false, false, live, "")
+	_, _, _, e = w.prepareInstance(one, false, false, live, nil)
 	wantError(t, e, "工作区服务")
 	one.ID = "another"
 	if ready(one) != "blocked" {

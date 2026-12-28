@@ -7,12 +7,13 @@ import (
 )
 
 // Routing is a proposal. It cannot send a desktop message or serve as a
-// delivery receipt. Even "start locally" belongs to the bound operator.
+// delivery receipt. The operator is the default, delegation is request-scoped.
 type opsRouteArgs struct {
-	Request  string   `json:"request"`
-	Task     string   `json:"task"`
-	Existing string   `json:"existing"`
-	Tasks    []string `json:"tasks,omitempty"`
+	RequestID string   `json:"request_id,omitempty"`
+	Request   string   `json:"request"`
+	Task      string   `json:"task"`
+	Existing  string   `json:"existing"`
+	Tasks     []string `json:"tasks,omitempty"`
 }
 
 func (b rotationBook) opsRoute(s sessions, actor string) Object {
@@ -60,7 +61,23 @@ func routeOperations(w *workspace, a opsRouteArgs) (any, error) {
 	result["existing"] = a.Existing
 	result["direct_launch_allowed"] = false
 	result["next_command"] = "ops resolve"
-	result["instructions"] = "路由只核对职责，不是启动授权。由运维用 ops resolve 区分分别运行、组合和全部集成。方案为空、待选择或与现场不符时先 ops discover，弹框逐服务确认 Docker、Compose 或本机运行，ops choose 持久化。不得绕过计划调用历史脚本。核对运行方案、现有进程、端口、容器、数据库、队列和登录入口。歧义或干扰先弹框确认，复用现场，只补必要操作，回报就绪检查和访问地址。"
+	result["delegate_once_available"] = result["state"] != "handover" && w.require("primary", "operations", "development") == nil
+	result["instructions"] = "默认交运维。确认实例、运行方式和占用，复用已有服务。仅查看用 ops entry，明确的本地代办用 delegate_once。"
+	if a.RequestID != "" {
+		if valid(a.RequestID) != nil {
+			return nil, errors.New("请求编号无效")
+		}
+		d, err := w.requestPlan(a.RequestID)
+		if err != nil {
+			return nil, err
+		}
+		if d != nil {
+			result["existing_request"] = Object{"id": d.ID, "planner": d.Planner, "state": d.State, "results": d.Results}
+			result["state"] = "existing"
+			result["may_execute"], result["requires_send_permission"] = false, false
+			result["instructions"] = "已有请求，先回读结果及现场，勿重复派发"
+		}
+	}
 	return result, nil
 }
 
@@ -101,13 +118,19 @@ func (w *workspace) runningWatchOwner() error {
 	return w.runtimeOwner()
 }
 
-func (w *workspace) runtimeOwner() error {
+func (w *workspace) checkTransfer() error {
 	var j journal
 	if err := optional(w.read(journalFile, &j)); err != nil {
 		return err
 	}
 	if j.Transfer.pending() && j.Transfer.State != "verify" && j.Transfer.State != "verifying" {
 		return errors.New("INIT_RUNTIME_PENDING 运行目录迁移中断，先用 init runtime 核对现场和回退")
+	}
+	return nil
+}
+func (w *workspace) runtimeOwner() error {
+	if e := w.checkTransfer(); e != nil {
+		return e
 	}
 	var s sessions
 	if e := w.read(sessionsFile, &s); e != nil {

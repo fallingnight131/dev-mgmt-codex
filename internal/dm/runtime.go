@@ -19,15 +19,24 @@ type runtimeStatus struct {
 	Config    string                   `json:"config"`
 	Services  map[string]serviceStatus `json:"services"`
 }
+
+func (r serviceStatus) matches(p probe) bool {
+	return p.Resource == r.Resource && p.Revision == r.Revision && (r.StartedAt == "" || r.StartedAt == p.StartedAt)
+}
+
 type serviceStatus struct {
-	Runtime  string `json:"runtime,omitempty" yaml:"runtime,omitempty"`
-	Resource string `json:"resource"`
-	Managed  bool   `json:"managed"`
-	State    string `json:"state"`
-	Revision string `json:"revision"`
-	URL      string `json:"url"`
-	Target   string `json:"target"`
-	At       string `json:"at"`
+	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	Source    string `json:"source_version,omitempty" yaml:"source_version,omitempty"`
+	BuildKey  string `json:"build_key,omitempty" yaml:"build_key,omitempty"`
+	Retained  bool   `json:"retained,omitempty" yaml:"retained,omitempty"`
+	Runtime   string `json:"runtime,omitempty" yaml:"runtime,omitempty"`
+	Resource  string `json:"resource"`
+	Managed   bool   `json:"managed"`
+	State     string `json:"state"`
+	Revision  string `json:"revision"`
+	URL       string `json:"url"`
+	Target    string `json:"target"`
+	At        string `json:"at"`
 }
 
 const endpointsFile = "state/operations/endpoints.yaml"
@@ -64,7 +73,7 @@ func (w *workspace) verifiedRuntime(profile string, v *version) (Object, error) 
 	for id := range config.Services {
 		actual, e := w.probe(spec, id)
 		rec := r.Services[id]
-		if e != nil || actual.State != "healthy" || rec.State != "healthy" || actual.Resource != rec.Resource || actual.Revision != rec.Revision || actual.URL != rec.URL {
+		if e != nil || actual.State != "healthy" || rec.State != "healthy" || !rec.matches(actual) || actual.URL != rec.URL {
 			return nil, errors.New("服务未就绪或实际版本已变化 " + id)
 		}
 	}

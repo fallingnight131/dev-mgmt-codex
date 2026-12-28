@@ -25,14 +25,14 @@ func (w *workspace) applyInstances(d *deployment) (any, error) {
 		return nil, e
 	}
 	done := instances{}
-	for _, sc := range fresh.Units {
+	for index, sc := range fresh.Units {
 		child := w.newDeployment(sc)
 		id := sc.Run.Target.ID
 		d.Results[id] = child.ID
 		if e = d.save(w); e != nil {
 			return nil, e
 		}
-		r, err := w.executeDeployment(&child)
+		r, err := w.executeChecked(&child, index == 0)
 		if err != nil {
 			d.State = "partial"
 			return d, errors.Join(fmt.Errorf("实例 %s 失败，已成功 %v，核对 %s (%s): %w", id, keys(done), child.ID, child.State, err), d.save(w))
@@ -128,14 +128,29 @@ func recoverInstances(w *workspace, in instanceRecoveryArgs) (any, error) {
 		same = same && unchanged
 		managed := spec.Services[id].Update != "reuse"
 		switch {
-		case sc.Args.Stop && managed:
+		case j.Action == "off":
+			applied = applied && p.State == "absent"
+		case sc.Args.Stop && managed && (len(sc.Args.Only) == 0 || slices.Contains(sc.Args.Only, id)):
 			applied = applied && p.State == "absent"
 		case j.Action == "reuse":
 			applied = applied && unchanged
 		default:
 			applied = applied && p.State == "healthy" && p.Revision == j.Revision
 		}
-		r.Services[id] = serviceStatus{Runtime: j.Runtime, Resource: p.Resource, Managed: managed, State: p.State, Revision: p.Revision, Target: j.Host, URL: p.URL, At: now()}
+		if j.Action == "off" || sc.Args.Stop && slices.Contains(sc.Args.Only, id) {
+			rec := old.Services[id]
+			rec.State = "stopped"
+			rec.Managed = false
+			rec.Resource = ""
+			rec.StartedAt = ""
+			rec.URL = ""
+			r.Services[id] = rec
+			continue
+		}
+		if !sc.Args.Stop && p.State != "absent" && !watchMatches(p, spec.Services[id], run) {
+			applied = false
+		}
+		r.Services[id] = serviceStatus{StartedAt: p.StartedAt, BuildKey: j.BuildKey, Source: j.Source, Retained: j.Retained, Runtime: j.Runtime, Resource: p.Resource, Managed: managed, State: p.State, Revision: p.Revision, Target: j.Host, URL: p.URL, At: now()}
 	}
 	// A fixed checkout can change while all service revisions stay
 	// identical (including a preview with no services). Restore a lost
@@ -150,7 +165,7 @@ func recoverInstances(w *workspace, in instanceRecoveryArgs) (any, error) {
 			}
 		}
 	} else if applied {
-		if sc.Args.Stop {
+		if sc.Args.Stop && len(sc.Args.Only) == 0 {
 			r.Version = ""
 		} else if e = w.verifyInstance(run); e != nil {
 			return nil, e
@@ -187,7 +202,7 @@ func (w *workspace) boundSpec(run *instanceRun, hash string) (opsSpec, error) {
 	}
 	s.Run = &instanceRun{Target: run.Target, Ports: map[string]int{}}
 	live := instances{run.Target.ID: {Version: run.Code.ID, Run: run}}
-	if len(live.assignResources(&s, "")) != 0 || !slices.Equal(run.Claims, s.Run.Claims) || fingerprint(run.Ports) != fingerprint(s.Run.Ports) {
+	if len(live.assignResources(&s, nil)) != 0 || !slices.Equal(run.Claims, s.Run.Claims) || fingerprint(run.Ports) != fingerprint(s.Run.Ports) {
 		return s, errors.New("端口或资源超出已核实范围")
 	}
 	s.Run = run

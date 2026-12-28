@@ -154,8 +154,8 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if a.Active != nil {
-		if _, ok := a.Active.Version.Input.find(t.ID); ok {
+	for _, active := range a.batches() {
+		if _, ok := active.Version.Input.find(t.ID); ok {
 			return plan, errors.New("任务仍在验收中")
 		}
 	}

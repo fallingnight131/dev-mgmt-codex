@@ -49,9 +49,9 @@ func (w *workspace) artifactReferences(index assets) (map[string]string, error) 
 	if e != nil {
 		return nil, e
 	}
-	if a.Active != nil {
+	for _, active := range a.batches() {
 		for _, x := range index.Items {
-			if x.Batch == a.Active.ID {
+			if x.Batch == active.ID {
 				refs[x.ID] = "当前批次"
 			}
 		}

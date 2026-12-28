@@ -159,7 +159,7 @@ func TestInstanceInvalidRecords(t *testing.T) {
 	if w.latestInputs(b) {
 		t.Fatal("missing instance")
 	}
-	_, _, _, e = w.prepareInstance(a, true, false, instances{}, "")
+	_, _, _, e = w.prepareInstance(a, true, false, instances{}, nil)
 	wantError(t, e, "已停止")
 	must(t, w.save(acceptanceFile, acceptance{Active: &batch{ID: "old"}}))
 	_, e = w.planInstances(plan)

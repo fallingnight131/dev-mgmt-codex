@@ -144,6 +144,9 @@ func (w *workspace) forge(a forgeArgs, g git, d delivery, review bool) (forge, e
 		}
 	}
 	f := forge{platformCLI{a.Platform, a.Host, w.Root}, root, a}
+	if w.external != nil {
+		f.api = outsideClient{f.api, w.external}
+	}
 	if e = f.account(); e != nil {
 		return forge{}, e
 	}

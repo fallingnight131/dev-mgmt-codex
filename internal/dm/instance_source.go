@@ -146,6 +146,9 @@ func (w *workspace) expandInputs(src runSource, need map[string]bool) (map[strin
 }
 
 func (w *workspace) sourceSnapshot(t task, id, content string, direct bool) (snapshot, string, error) {
+	return w.collectSource(t, id, content, direct, nil)
+}
+func (w *workspace) collectSource(t task, id, content string, direct bool, run *instanceRun) (snapshot, string, error) {
 	var list changeList
 	if e := optional(w.read("tasks/"+t.ID+"/changes.yaml", &list)); e != nil {
 		return snapshot{}, "", e
@@ -169,6 +172,12 @@ func (w *workspace) sourceSnapshot(t task, id, content string, direct bool) (sna
 		return snapshot{}, "", errors.New("直接运行需要有效的工作树 HEAD，空仓库请先使用固定输入")
 	}
 	files, _, e := g.sources(h, exclude)
+	if e == nil && run != nil {
+		if run.working == nil {
+			run.working = map[string]map[string]string{}
+		}
+		run.working[id] = files
+	}
 	return snapshot{Head: h, Commit: h}, fingerprint([]any{h, files}), e
 }
 
@@ -237,7 +246,7 @@ func (w *workspace) instanceCode(run *instanceRun, need map[string]bool) error {
 						return fmt.Errorf("任务 %s 的 %s 基线不兼容", t.ID, id)
 					}
 				}
-				snap, stamp, e := w.sourceSnapshot(t, id, src.Content, direct)
+				snap, stamp, e := w.collectSource(t, id, src.Content, direct, run)
 				if e != nil {
 					return e
 				}

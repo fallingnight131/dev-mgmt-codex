@@ -51,7 +51,7 @@ func loginUse(u resourceUse) bool {
 	return u.Kind == "sso" || u.Kind == "account"
 }
 
-func (live instances) issues(run *instanceRun, active string, acquire bool) []resourceIssue {
+func (live instances) issues(run *instanceRun, active map[string]bool, acquire bool) []resourceIssue {
 	var out []resourceIssue
 	id := run.Target.ID
 	for _, other := range keys(live) {
@@ -64,7 +64,7 @@ func (live instances) issues(run *instanceRun, active string, acquire bool) []re
 				continue
 			}
 			for _, claim := range prior.Run.Claims {
-				if claim.Stage == "acceptance" && other != active && prior.Hold == "" {
+				if claim.Stage == "acceptance" && !active[other] && prior.Hold == "" {
 					continue
 				}
 				if overlapUse(use, claim) {
@@ -90,7 +90,7 @@ func localPortAvailable(port int) bool {
 	return true
 }
 
-func (live instances) assignResources(spec *opsSpec, active string) []resourceIssue {
+func (live instances) assignResources(spec *opsSpec, active map[string]bool) []resourceIssue {
 	run := spec.Run
 	id := run.Target.ID
 	old := live[id]
@@ -152,15 +152,12 @@ func (live instances) assignResources(spec *opsSpec, active string) []resourceIs
 	return live.issues(run, active, false)
 }
 
-func (w *workspace) activeInstance() (string, error) {
+func (w *workspace) activeInstance() (map[string]bool, error) {
 	a, e := w.acceptance()
-	if e != nil || a.Active == nil {
-		return "", e
+	if e != nil {
+		return nil, e
 	}
-	if a.Active.Instance == "" {
-		return "legacy", nil
-	}
-	return a.Active.Instance, nil
+	return a.frozenIDs(), nil
 }
 
 type holdArgs struct {
@@ -193,7 +190,7 @@ func holdInstance(w *workspace, a holdArgs) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if active == id || active == "legacy" {
+	if active[id] || active["legacy"] {
 		return nil, errors.New("验收未释放")
 	}
 	if a.Release {

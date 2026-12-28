@@ -104,8 +104,8 @@ func (w *workspace) pins() (map[string]string, error) {
 			pins[q.Request.Version] = "指定版本排队中"
 		}
 	}
-	if a.Active != nil {
-		pins[a.Active.Version.ID] = "验收中"
+	for _, active := range a.batches() {
+		pins[active.Version.ID] = "验收中"
 	}
 	for _, id := range a.Completed {
 		var b batch

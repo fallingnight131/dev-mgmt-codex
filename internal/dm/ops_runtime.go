@@ -152,8 +152,10 @@ func (w *workspace) runtimeChangeAllowed(profile string) error {
 	if err != nil {
 		return err
 	}
-	if a.Active != nil && a.Active.Profile == profile {
-		return errors.New("正在验收，保留原运行方式")
+	for _, b := range a.batches() {
+		if b.Profile == profile {
+			return errors.New("正在验收，保留原运行方式")
+		}
 	}
 	return nil
 }

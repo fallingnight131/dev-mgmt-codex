@@ -25,11 +25,11 @@ func TestInstanceResourcePolicy(t *testing.T) {
 	left := &instanceRun{Target: runTarget{ID: "a"}, Claims: []resourceUse{auth, shared}}
 	right := &instanceRun{Target: runTarget{ID: "b"}, Claims: []resourceUse{auth, shared}}
 	live := instances{"a": {Run: left, Version: "one"}}
-	if len(live.issues(right, "a", false)) != 0 || len(live.issues(right, "", true)) != 0 || len(live.issues(right, "a", true)) != 1 {
+	if len(live.issues(right, map[string]bool{"a": true}, false)) != 0 || len(live.issues(right, nil, true)) != 0 || len(live.issues(right, map[string]bool{"a": true}, true)) != 1 {
 		t.Fatal("account queue")
 	}
 	right.Claims = []resourceUse{exclusive}
-	if len(live.issues(right, "", false)) == 0 {
+	if len(live.issues(right, nil, false)) == 0 {
 		t.Fatal("shared writer")
 	}
 	server, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -44,12 +44,12 @@ func TestInstanceResourcePolicy(t *testing.T) {
 		return s
 	}
 	spec := plan(port, "x")
-	if x := live.assignResources(&spec, ""); len(x) != 1 || x[0].Owner != "external" {
+	if x := live.assignResources(&spec, nil); len(x) != 1 || x[0].Owner != "external" {
 		t.Fatal(x)
 	}
 	spec = plan(1234, "a", "b")
 	spec.Hosts["server"] = environment{Kind: "private", Address: "host"}
-	if x := live.assignResources(&spec, ""); len(x) != 1 || x[0].Owner != "b" {
+	if x := live.assignResources(&spec, nil); len(x) != 1 || x[0].Owner != "b" {
 		t.Fatal(x)
 	}
 }
@@ -87,7 +87,7 @@ func TestInstanceBlockBeforeStart(t *testing.T) {
 func TestInstanceChoicesAndInvalidScope(t *testing.T) {
 	s, w := instanceLab(t, "web")
 	s.create("1", "web")
-	s.fail("lead", "ops resolve", nil)
+	s.ok("lead", "ops resolve", nil)
 	d := s.ok("ops", "ops resolve", nil)
 	s.create("2", "web")
 	all := runTarget{Source: runSource{Kind: "all"}}

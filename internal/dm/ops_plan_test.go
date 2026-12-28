@@ -93,7 +93,7 @@ func TestPlanRefusals(t *testing.T) {
 	brokenRecord(t, w, previewFile, func() error { _, e := plan(opsPlanArgs{Stop: true}); return e })
 	x.Placements["web"] = placement{Host: "server", Source: "workspace", Runtime: "native"}
 	approveCatalog(t, w, x, true)
-	x, a, _, e = w.prepareInstance(runTarget{ID: "release", Profile: "local", Source: runSource{Kind: "baseline"}}, false, false, instances{}, "")
+	x, a, _, e = w.prepareInstance(runTarget{ID: "release", Profile: "local", Source: runSource{Kind: "baseline"}}, false, false, instances{}, nil)
 	must(t, e)
 	for _, name := range []string{acceptanceFile, instancesFile} {
 		brokenRecord(t, w, name, func() error { _, e := plan(normal); return e })

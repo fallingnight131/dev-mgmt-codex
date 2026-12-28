@@ -199,9 +199,9 @@ func (w *workspace) closePlanFor(t task, policy closePolicy) (closePlan, error) 
 	if e != nil {
 		return p, e
 	}
-	if a.Active != nil {
-		if _, ok := a.Active.Version.Input.find(t.ID); ok {
-			p.Blocked = append(p.Blocked, "验收批次 "+a.Active.ID)
+	for _, active := range a.batches() {
+		if _, ok := active.Version.Input.find(t.ID); ok {
+			p.Blocked = append(p.Blocked, "验收批次 "+active.ID)
 		}
 	}
 	for _, q := range a.Queue {

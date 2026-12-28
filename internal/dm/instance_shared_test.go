@@ -85,8 +85,12 @@ func TestInstanceSharedLeaseRecovery(t *testing.T) {
 	if d.LeaseState != "" {
 		t.Fatal("release of a refused lease")
 	}
+	if d.State != "invalidated" {
+		t.Fatal("a refused lease has no external effect", d)
+	}
+	must(t, w.checkInterrupted())
 	_, e = recoverInstances(w, instanceRecoveryArgs{ID: d.ID, Confirm: true})
-	must(t, e)
+	wantError(t, e, "未找到")
 }
 
 func TestInstanceUnavailableInputs(t *testing.T) {

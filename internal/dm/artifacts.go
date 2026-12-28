@@ -197,10 +197,11 @@ func (w *workspace) importAsset(in saveAssetArgs, related []string) (artifact, e
 		if e != nil {
 			return x, e
 		}
-		if a.Active == nil || a.Active.ID != in.Batch {
+		b := a.byBatch(in.Batch)
+		if b == nil {
 			return x, errors.New("没有对应的活动批次")
 		}
-		if _, ok := a.Active.Tasks[in.Task]; !ok {
+		if _, ok := b.Tasks[in.Task]; !ok {
 			return x, errors.New("该任务不在本批")
 		}
 	}

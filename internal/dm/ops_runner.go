@@ -17,14 +17,16 @@ import (
 )
 
 type probe struct {
-	Runtime  string `json:"runtime,omitempty" yaml:"runtime,omitempty"`
-	State    string `json:"state"`
-	Revision string `json:"revision"`
-	Resource string `json:"resource"`
-	Owner    string `json:"owner"`
-	Updated  string `json:"updated"`
-	Occupied bool   `json:"occupied"`
-	URL      string `json:"url"`
+	Directory string `json:"directory,omitempty" yaml:"directory,omitempty"`
+	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	Runtime   string `json:"runtime,omitempty" yaml:"runtime,omitempty"`
+	State     string `json:"state"`
+	Revision  string `json:"revision"`
+	Resource  string `json:"resource"`
+	Owner     string `json:"owner"`
+	Updated   string `json:"updated"`
+	Occupied  bool   `json:"occupied"`
+	URL       string `json:"url"`
 }
 type serviceEndpoint struct {
 	Instance   string `json:"instance_id,omitempty"`
@@ -51,6 +53,7 @@ func (s opsSpec) dependencies(id string) map[string]serviceEndpoint {
 }
 
 type hookInput struct {
+	BuildKey string `json:"build_key,omitempty"`
 	Mode     string `json:"mode,omitempty" yaml:"mode,omitempty"`
 	Database string `json:"database,omitempty" yaml:"database,omitempty"`
 
@@ -109,7 +112,19 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 			input.Instance = r.Target.ID
 			// Builds happen before the new checkout is installed. Passing the
 			// old directory would allow building one revision under another ID.
-			if input.Action != "build" {
+			if input.Action == "build" && service.Launch == "artifact" {
+				input.Directories = map[string]string{}
+				for _, repo := range service.Build {
+					if r.Direct[repo] == "" {
+						continue
+					}
+					dir := r.Directories[repo]
+					if _, e := w.path(dir); e != nil {
+						return e
+					}
+					input.Directories[repo] = dir
+				}
+			} else if input.Action != "build" {
 				for _, dir := range r.Directories {
 					if _, e := w.path(dir); e != nil {
 						return e
@@ -196,7 +211,12 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 		cmd.Stdout = io.Discard
 	}
 	cmd.WaitDelay = 3 * time.Second
-	if e = cmd.Run(); e != nil {
+	if w.external != nil && input.Action == "build" && service.Launch == "artifact" {
+		e = w.external(cmd.Run)
+	} else {
+		e = cmd.Run()
+	}
+	if e != nil {
 		return fmt.Errorf("脚本 %s/%s 执行失败，已抑制标准输出和错误流", input.Service, input.Action)
 	}
 	if output != nil {

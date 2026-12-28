@@ -10,15 +10,18 @@ import (
 
 type commands map[string][]string
 type service struct {
-	Structure map[string][]string `json:"structure_files,omitempty" yaml:"structure_files,omitempty"`
-	Build     []string            `json:"build_inputs" yaml:"build_inputs"`
-	Paths     map[string][]string `json:"paths"`
-	Deps      []string            `json:"runtime_dependencies" yaml:"runtime_dependencies"`
-	BuildDeps []string            `json:"build_dependencies" yaml:"build_dependencies"`
-	Update    string              `json:"update"`
-	Inputs    map[string]string   `json:"inputs"`
-	Actions   commands            `json:"actions"`
-	Timeout   int                 `json:"timeout"`
+	Launch        string              `json:"launch,omitempty" yaml:"launch,omitempty"`
+	RuntimeInputs map[string]string   `json:"runtime_inputs,omitempty" yaml:"runtime_inputs,omitempty"`
+	Persistent    bool                `json:"persistent,omitempty" yaml:"persistent,omitempty"`
+	Structure     map[string][]string `json:"structure_files,omitempty" yaml:"structure_files,omitempty"`
+	Build         []string            `json:"build_inputs" yaml:"build_inputs"`
+	Paths         map[string][]string `json:"paths"`
+	Deps          []string            `json:"runtime_dependencies" yaml:"runtime_dependencies"`
+	BuildDeps     []string            `json:"build_dependencies" yaml:"build_dependencies"`
+	Update        string              `json:"update"`
+	Inputs        map[string]string   `json:"inputs"`
+	Actions       commands            `json:"actions"`
+	Timeout       int                 `json:"timeout"`
 }
 type environment struct {
 	Kind    string   `json:"kind"`
@@ -208,6 +211,11 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 			if !slices.Contains(s.Build, key) {
 				return errors.New("路径应对应已登记构建输入")
 			}
+		}
+		if !slices.Contains([]string{"", "source", "watch", "artifact", "combined"}, s.Launch) ||
+			s.Launch == "artifact" && s.Update != "build_and_restart" ||
+			s.Launch == "watch" && (s.Update != "hot_reload" || env.Kind != "local" || env.Shared) {
+			return fmt.Errorf("服务 %s 启动能力与运行方式不匹配", id)
 		}
 		if e := validateStructure(s); e != nil {
 			return e
