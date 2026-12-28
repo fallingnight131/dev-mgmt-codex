@@ -44,7 +44,7 @@ A 为来源，B 为新任务。在工作区根执行插件命令。下文的编�
 
 按[同步指南](delivery.md#同步)调用 `git sync-plan` 和 `git sync`。`pending` 表示 A 未落地，仍然允许 B 获取主干上的其他更新。`parent` 表示跟进指定的 A 版本。`landing` 表示按已核实的正式目标收敛，`combined` 表示经确认连同 A 一起交付，`baseline` 表示常规基线同步。
 
-B 单独同步时，插件核对实际重放区间，保留空提交，记录父版本在 B 内的新分界。`replay_count` 为重放总数，`inherited_count` 为父提交数。单人维护且历史线性的 B 可以选择 rebase，即使已经推送或有 MR。多人协作或有已共享下游时优先 merge。重放区间内存在合并提交时保留历史。A 落地后重新核对正式目标，选择变基时只重放 B 的增量。
+B 单独同步时核对实际重放区间、保留空提交并记录父版本分界。`replay_count` 为重放总数，`inherited_count` 为父提交数。多人协作或已共享下游优先 merge。离线变基可对已验证的自动合并保留拓扑，手工解决的合并需另行核实。A 落地后只重放 B 的增量。旧 MR 的合入回执需能证明覆盖依赖的准确版本和正式目标。新一轮评审不能覆盖旧证据。
 
 A 改写历史后，B 的 `origin.tip` 和 `applied_tip` 仍指向旧版本。`task dependency` 发现父分支与原版本分叉时会返回 `parent_history_changed:true` 和 `needs_reconcile:true`，无法核实时检查 `parent_history_unknown`。不要把两版父提交都带入 B。用户要求跟进 A 时用 `parent_version:"pushed"` 或所选版本重新规划，核实旧父分界和 B 的独立提交。若 A 尚未包含 B 已同步的主干，先更新 A 或暂缓。B 的本地变基、[更新已发布的 B](delivery.md#安全强推)和继续调整下游逐项核对。不能改写依赖记录来跳过检查。
 
@@ -56,6 +56,12 @@ A 改写历史后，B 的 `origin.tip` 和 `applied_tip` 仍指向旧版本。`t
 4. **改为独立或一并交付。** 如 A 被拒、未合入或来源丢失，提供等待、拆出最小依赖、剥离或一并交付的选择。主会话经确认给 `task dependency` 加 `action` 和脱敏 `evidence` 预检，再带 `plan` 和 `confirm:true` 执行。`independent` 要求基于正式目标剥离原始提交及其重放副本并复验。`inherit` 要求 B 已包含承接版本，复核 A 的后续提交、未提交文件、相关工单、其他派生任务和交付责任。该命令只登记决策，不代为修改分支、合并或关闭 A。
 
 ## 结束与恢复
+
+用 `task finish-status` 传 `id` 分别查每项任务交接、归档回执、工作树及本地分支的实际状态。`remote_receipt` 只表示旧记录，`remote_live:false` 表示未联网。工作树里有用户文件时保留现场，可先用 `task checkpoint` 保存脱敏进度，后续通过 `task context` 接续。临时记录不代表已授权清理或完成归档。
+
+```json
+{"id":"1002","revision":4,"note":{"progress":"已提交界面修改","next":"核对用户保留的样例"}}
+```
 
 「结束产品选型任务」由主会话用 `task close` 传 `{"id":"1001"}`，查看 `descendants`、会话、仓库、`audit` 和中断记录。按需带 `mode` 预检，展示实际名称、路径、分支、SHA、未交付内容、开放评审、保留项和依赖。按下表顺序弹框。确认必须覆盖删除和归档范围，不从一句「结束」推断放弃改动。
 
