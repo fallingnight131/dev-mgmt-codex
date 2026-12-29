@@ -26,7 +26,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 **新装或更新时可能需要审核 Hooks。** 对待审核的项目，在 Codex「设置 → Hooks」或 CLI 的 `/hooks` 核对 `dev-mgmt@dev-mgmt-codex` 的来源和命令，自行决定是否信任。未信任的钩子不会执行，对应的提交审查提示、运维分派或图册收件会受影响。技能和 CLI 仍可手动使用。已信任的项无需重复操作，主动禁用的项保持禁用。
 
-[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [验收成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
+[接管已有项目](plugins/dev-mgmt/skills/workspace/references/setup.md) · [任务与记忆](plugins/dev-mgmt/skills/workspace/references/work.md) · [项目图册](plugins/dev-mgmt/skills/workspace/references/figures.md) · [会话轮换](plugins/dev-mgmt/skills/workspace/references/rotation.md) · [预览与运维](plugins/dev-mgmt/skills/workspace/references/operations.md) · [成果保存与验收](plugins/dev-mgmt/skills/workspace/references/acceptance.md) · [Git 交付](plugins/dev-mgmt/skills/workspace/references/delivery.md)
 
 ## 在 Codex 中使用
 
@@ -116,6 +116,22 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 不会因为闲置、推送或合并自动缩减范围。先核实本地文件、同步、服务、验收、依赖及交付情况。用户文件、无法确认的分支或中断记录需要先核对。详见[追加仓库](plugins/dev-mgmt/skills/workspace/references/work.md#追加仓库)和[释放、恢复与移除](plugins/dev-mgmt/skills/workspace/references/work.md#释放恢复与移除)。
 收到 Issue 或 Work Item 时，先用 `issue route` 查找已有关系和未完结任务。归入现有任务需确认任务和工单版本。只有另建时才确认任务名。提交标题示例为 `feat(agent): 展示智能体工作流程并按权限区分概况和业务记录`。新工作区的 `commit.language` 为 `user`，已有工作区保留原配置。需要跟随对话语言时，可将原来的 `zh-CN` 改为 `user`，并核对仓库级覆盖。
+
+### 项目成果保存在哪里
+
+例如「完整盘点打包仓库，先别改代码」。需要输出文件时，Agent 保持代码不变，把报告、CSV 和配套 ZIP 作为同一版保存在项目工作区，核对正文、附件和压缩包内容，回复时优先链接这些原件。只想看文字结论，可以直接说「只在对话里回答，不生成文件」。
+
+| 用途 | 默认位置 |
+| --- | --- |
+| 盘点、分析报告和附件 | `artifacts/reports/`，例如 `1001/打包盘点/v1/` |
+| 正式交付包 | `artifacts/deliverables/` |
+| 构建包、验收样本、截图 | `artifacts/builds/`、`artifacts/acceptance/`、`artifacts/screenshots/` |
+| 调研文档、实验材料、项目图册 | `docs/research/`、`artifacts/experiments/`、`artifacts/figures/` |
+| 临时处理文件 | `.dev-mgmt/cache/tmp/`，随运行范围隔离 |
+
+这是 [Agent 工作指南](plugins/dev-mgmt/skills/workspace/references/acceptance.md#项目成果落盘)中的约定，适用于直接写文件、调用导出工具和自写脚本。`.codex/visualizations/` 等会话目录只作展示。若工具先输出到外部，Agent 在许可范围内将原件和依赖一起保存回工作区。用户明确指定其他输出位置时按其要求。插件不会拦截每个文件写入或在后台搬运。
+
+旧项目保留已有目录、版本和链接。如需找回会话中的文件，可以说「把 1001 上次盘点的报告和附件补录到项目，保留原文件」。按[补录说明](plugins/dev-mgmt/skills/workspace/references/acceptance.md#旧成果补录)核实指定来源，复制并校验，避免覆盖同名版本。已完结任务无需重开。仅安装新版不会搬动旧成果。
 
 ### 跨会话复用任务成果
 
@@ -356,7 +372,7 @@ artifacts/experiments/跨页表头/
 
 例如，第一次调研标书导出时，`research write` 会创建 `docs/research/标书导出/调研.md`。需要记录复现步骤时补充 `技术验证.md`，有文档附件时再建 `assets/`。按轮留存的[实验材料](#技术验证和多轮实验)直接引用原件。其他分类由 Agent 保存实际文档或按确认清单迁移时创建，已有的项目分类也可以继续使用。
 
-业务仓库里已经随代码维护的正式说明保留原位，在导航页引用。外部资料放在 `references/`，任务进度记录到 `.dev-mgmt/tasks/`，实际生成的验收样本和报告放在 `artifacts/`。例如，评分表应显示哪些字段写入验收标准，导出的评分表原件作为验收成果保留。
+业务仓库里已经随代码维护的正式说明保留原位，在导航页引用。外部资料放在 `references/`，任务进度记录到 `.dev-mgmt/tasks/`，实际生成的样本和报告按[用途](#项目成果保存在哪里)保存。例如，评分表应显示哪些字段写入验收标准，导出的评分表原件作为验收成果保留。
 
 ### 临时文件、依赖与本地数据
 

@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.16.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.16.1 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.16.0_windows_amd64.zip` | `dev-mgmt_0.16.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.16.0_darwin_amd64.zip` | `dev-mgmt_0.16.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.16.0_linux_amd64.zip` | `dev-mgmt_0.16.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.16.1_windows_amd64.zip` | `dev-mgmt_0.16.1_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.16.1_darwin_amd64.zip` | `dev-mgmt_0.16.1_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.16.1_linux_amd64.zip` | `dev-mgmt_0.16.1_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -129,6 +129,10 @@ codex plugin list --marketplace dev-mgmt-codex --json
 v0.12.0 移除了 `PostCompact`。安装后在项目外用实际安装副本检查 `doctor hooks`，看两项各自的状态。信任状态由客户端决定。仍加载旧版的长会话先刷新插件或重启客户端，核对版本和生效的技能。
 
 ### 旧工作区兼容
+
+**v0.16.1 补充[项目成果保存规则](README.md#项目成果保存在哪里)。** 使用新版技能后，已初始化项目同样遵循工作区优先的保存和回复约定，不依赖重新初始化、模板更新或 Hook 信任状态。已有项目目录、文档导航、任务、版本和索引保持原样。新建文档导航会列出报告与交付目录。
+
+原有资料仍可按旧路径使用。需要[补录旧成果](plugins/dev-mgmt/skills/workspace/references/acceptance.md#旧成果补录)时，只核对用户指定范围，先复制并校验正文、附件和链接，同版复用，重名异内容另存。保留外部来源和已归档记录。缺失的原件需明确标出。安装、更新和 `workspace upgrade` 均不会搜索会话目录或自动迁移历史成果。
 
 **v0.16.0 支持[统一任务和按需建树](README.md#统一任务和按需建树)与[跨会话复用任务成果](README.md#跨会话复用任务成果)。** 已有编号、分支、会话绑定、实验和调研文件原位读取。无需重新初始化、补填类型、建立索引或批量搬迁。旧 `non_code` 输入和 `research find` 仍可用。仅在确认新增仓库时才为任务建立新的写入关系。
 
