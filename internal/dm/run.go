@@ -210,6 +210,12 @@ func (w *workspace) runDir(self session, r runOptions) (string, error) {
 		if e != nil {
 			return "", e
 		}
+		// Analysis can precede the first checkout or continue after the
+		// last one is removed. Apply ordinary project-directory guards.
+		if len(t.Repos) == 0 && r.repo == "" && openTask(t) && t.State != "paused" {
+			r.task = ""
+			return w.projectRunDir(r)
+		}
 		if r.repo == "" {
 			for id, x := range t.Repos {
 				if x != nil && x.Owner == self.ID && !x.Retired && x.Parked == "" {
@@ -226,32 +232,41 @@ func (w *workspace) runDir(self session, r runOptions) (string, error) {
 		}
 		dir = g.dir
 	} else {
-		if r.task != "" || r.repo != "" {
-			return "", errors.New("工作树命令需交给负责开发的会话")
-		}
-		first, _, _ := strings.Cut(filepath.ToSlash(r.cwd), "/")
-		if slices.Contains([]string{meta, "repos", "references", "worktrees"}, strings.ToLower(first)) {
-			return "", errors.New("请使用项目目录或开发会话所属的工作树")
-		}
-		c, e := w.catalog()
-		if e != nil {
-			return "", e
-		}
-		for _, repo := range c.Repos {
-			if underRunPath(r.cwd, repo.Path) {
-				return "", errors.New("请在任务工作树中执行，保留原仓库")
-			}
-		}
-		for _, ref := range c.References {
-			if underRunPath(r.cwd, ref.Path) {
-				return "", errors.New("参考库只读")
-			}
+		return w.projectRunDir(r)
+	}
+	return runPath(dir, r.cwd)
+}
+
+func (w *workspace) projectRunDir(r runOptions) (string, error) {
+	if r.task != "" || r.repo != "" {
+		return "", errors.New("工作树命令需交给负责开发的会话")
+	}
+	first, _, _ := strings.Cut(filepath.ToSlash(r.cwd), "/")
+	if slices.Contains([]string{meta, "repos", "references", "worktrees"}, strings.ToLower(first)) {
+		return "", errors.New("请使用项目目录或开发会话所属的工作树")
+	}
+	c, e := w.catalog()
+	if e != nil {
+		return "", e
+	}
+	for _, repo := range c.Repos {
+		if underRunPath(r.cwd, repo.Path) {
+			return "", errors.New("请在任务工作树中执行，保留原仓库")
 		}
 	}
-	if r.cwd == "" || r.cwd == "." {
+	for _, ref := range c.References {
+		if underRunPath(r.cwd, ref.Path) {
+			return "", errors.New("参考库只读")
+		}
+	}
+	return runPath(w.Root, r.cwd)
+}
+
+func runPath(dir, cwd string) (string, error) {
+	if cwd == "" || cwd == "." {
 		return dir, nil
 	}
-	p, e := within(dir, r.cwd)
+	p, e := within(dir, cwd)
 	if e != nil {
 		return "", e
 	}

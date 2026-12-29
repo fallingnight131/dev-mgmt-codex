@@ -71,6 +71,9 @@ func (w *workspace) taskRole(t task, roles ...string) error {
 	if w.require(roles...) == nil {
 		return nil
 	}
+	if len(t.Repos) == 0 && w.taskSession(t.ID) == nil {
+		return nil
+	}
 	if w.Actor != "" && w.dev(w.Actor, t.ID) == nil {
 		for _, r := range t.Repos {
 			if r.Owner == w.Actor {

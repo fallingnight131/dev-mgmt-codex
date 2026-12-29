@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const Version = "0.15.0"
+const Version = "0.16.0"
 
 type Object = map[string]any
 type empty struct{}
@@ -149,6 +149,7 @@ var actions = map[string]handler{
 	"session record":         command(recordMessage),
 	"session transfer":       command(transfer),
 	"status":                 command(status),
+	"task add":               command(addRepos),
 	"task adopt":             command(adoptTask),
 	"task allocate":          command(reserveTask),
 	"task archived":          command(archiveFinish),
@@ -168,11 +169,15 @@ var actions = map[string]handler{
 	"task progress":          command(progress),
 	"task recover":           command(recoverTask),
 	"task recovery":          command(recoveryStatus),
+	"task remove":            command(removeRepo),
 	"task repair":            command(repairTask),
+	"task result":            command(publishResult),
+	"task results":           command(findResults),
 	"task resume":            command(resumeTree),
 	"task show":              command(showTask),
 	"task snapshot":          command(snapshotTask),
 	"workspace env":          command(workspaceEnv),
+	"workspace upgrade":      command(upgradeWorkspace),
 	"status brief":           command(briefChanges),
 	"workspace audit":        command(workspaceAudit),
 }

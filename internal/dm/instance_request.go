@@ -169,7 +169,7 @@ func (w *workspace) checkInstanceTask(taskID, repo string) error {
 }
 
 func activeTask(t task) bool {
-	return !slices.Contains([]string{"pending", "creating", "paused", "closing", "closed"}, t.State)
+	return len(t.Repos) > 0 && !slices.Contains([]string{"pending", "creating", "paused", "closing", "closed"}, t.State)
 }
 
 type runOption struct {
@@ -217,7 +217,7 @@ func (w *workspace) choices() (runChoices, error) {
 		return c, e
 	}
 	for _, t := range list {
-		if t.State == "closed" {
+		if t.State == "closed" || len(t.Repos) == 0 {
 			continue
 		}
 		item := runOption{ID: t.ID, Title: t.Title, State: t.State, Branches: map[string]string{}}

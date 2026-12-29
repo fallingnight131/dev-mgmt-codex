@@ -29,15 +29,18 @@ func researchReference(name string) bool {
 }
 
 func (v *researchEdition) marker() string {
+	if v.Topic == "" {
+		return "任务成果 · " + fingerprint(v)
+	}
 	return "完结调研 · " + v.Topic + " · " + fingerprint(v)
 }
 
 func (v *researchEdition) valid() bool {
-	if !portable(v.Topic) || safeObject(v) != nil {
+	if v.Topic != "" && !portable(v.Topic) || safeObject(v) != nil {
 		return false
 	}
 	for _, f := range v.Files {
-		if _, err := hex.DecodeString(f.Hash); err != nil || len(f.Hash) != 64 || !researchReference(f.Path) ||
+		if _, err := hex.DecodeString(f.Hash); err != nil || len(f.Hash) != 64 || !resultReference(f.Path) ||
 			protected(f.Path) || f.Snapshot != researchSnapshot(f.Path, f.Hash) {
 			return false
 		}
@@ -52,7 +55,10 @@ func researchSnapshot(name, hash string) string {
 	if strings.EqualFold(filepath.Ext(name), ".md") {
 		suffix = ".md"
 	}
-	return meta + "/history/research/" + hash + suffix
+	if researchReference(name) {
+		return meta + "/history/research/" + hash + suffix
+	}
+	return meta + "/history/results/" + hash + suffix
 }
 
 func (w *workspace) researchPaths(topic string, refs []string) ([]string, error) {
@@ -111,18 +117,36 @@ func (w *workspace) freezeResearch(t task, topic string, n *handoverNote) (*rese
 			}
 		}
 	}
-	if topic == "" {
+	if topic == "" && len(n.Files) == 0 {
 		return nil, nil
 	}
-	if len(t.Repos) != 0 || !portable(topic) || safeText(topic) != nil {
-		return nil, errors.New("请核实调研任务和主题目录")
+	var paths []string
+	if topic != "" {
+		if !portable(topic) || safeText(topic) != nil {
+			return nil, errors.New("请核实调研主题目录")
+		}
+		var err error
+		paths, err = w.researchPaths(topic, n.References)
+		if err != nil {
+			return nil, err
+		}
 	}
-	paths, err := w.researchPaths(topic, n.References)
-	if err != nil {
-		return nil, err
+	return w.freezeFiles(topic, paths, n)
+}
+
+// Only explicitly selected files in managed output directories qualify.
+// Never traverse a directory or treat arbitrary references as input.
+func resultReference(name string) bool {
+	return researchReference(name) || strings.HasPrefix(name, "docs/") || strings.HasPrefix(name, "artifacts/")
+}
+
+func (w *workspace) freezeFiles(topic string, paths []string, n *handoverNote) (*researchEdition, error) {
+	for _, name := range n.Files {
+		paths = append(paths, strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(name)), "./"))
 	}
+	slices.Sort(paths)
 	v := &researchEdition{Topic: topic, Files: []researchFile{}}
-	for _, name := range paths {
+	for _, name := range slices.Compact(paths) {
 		file, err := w.pinResearch(name)
 		if err != nil {
 			return nil, err
@@ -137,7 +161,7 @@ func (w *workspace) freezeResearch(t task, topic string, n *handoverNote) (*rese
 func (w *workspace) pinResearch(name string) (researchFile, error) {
 	var result researchFile
 	src, err := w.path(name)
-	if err != nil || protected(name) || !researchReference(name) {
+	if err != nil || protected(name) || !resultReference(name) {
 		return result, errors.New("不能留存受保护的调研资料")
 	}
 	hash, err := inspectAndHash(src)
@@ -185,7 +209,12 @@ func (w *workspace) checkResearchSources(v *researchEdition) error {
 		if err != nil || !matchesResearchFile(p, f.Hash) {
 			return errors.New("调研原件已变化，请重新核对并提取交接")
 		}
-		refs = append(refs, f.Path)
+		if researchReference(f.Path) {
+			refs = append(refs, f.Path)
+		}
+	}
+	if v.Topic == "" {
+		return nil
 	}
 	current, err := w.researchPaths(v.Topic, refs)
 	if err != nil || !slices.Equal(current, refs) {

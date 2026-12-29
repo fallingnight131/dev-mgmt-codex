@@ -21,7 +21,7 @@ func (w *workspace) claimResources(name string, data []byte, unlock *func()) (fu
 	_ = json.Unmarshal(data, &ids)
 	var resources []string
 	switch name {
-	case "task finish-status", "session receipt", "status brief", "task context", "memory read", "git reviews", "ops resolve", "ops inspect", "ops route", "acceptance next":
+	case "task results", "research find", "task finish-status", "session receipt", "status brief", "task context", "memory read", "git reviews", "ops resolve", "ops inspect", "ops route", "acceptance next":
 		return w.readerLease("mutation")
 	case "ops apply":
 		// Only reviewed, isolated artifact build callbacks run outside

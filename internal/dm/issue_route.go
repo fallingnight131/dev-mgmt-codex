@@ -44,8 +44,12 @@ func (w *workspace) lookupIssue(a routeArgs) (*issue, error) {
 	return found, nil
 }
 
+func openTask(t task) bool {
+	return slices.Contains([]string{"pending", "developing", "paused", "blocked", "ready", "delivered"}, t.State)
+}
+
 func canRoute(t task) bool {
-	if !slices.Contains([]string{"pending", "developing", "paused", "blocked", "ready", "delivered"}, t.State) {
+	if !openTask(t) {
 		return false
 	}
 	for _, r := range t.Repos {
@@ -72,7 +76,7 @@ func routeIssue(w *workspace, a routeArgs) (any, error) {
 	}
 	candidates := []Object{}
 	for _, t := range all {
-		if !canRoute(t) {
+		if !openTask(t) {
 			continue
 		}
 		linked := i != nil && (slices.Contains(i.Tasks, t.ID) || slices.Contains(t.Issues, i.ID))
@@ -109,8 +113,8 @@ func linkIssue(w *workspace, a linkArgs) (any, error) {
 	if err = stale(a.TaskRevision, t.Rev); err != nil {
 		return nil, err
 	}
-	if !canRoute(t) {
-		return nil, errors.New("只能归入未完结且仍有开发分支的任务")
+	if !openTask(t) {
+		return nil, errors.New("只能归入未完结且可用的任务")
 	}
 	i, err := w.issue(a.ID)
 	if err != nil {

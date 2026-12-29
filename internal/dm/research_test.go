@@ -348,8 +348,8 @@ func TestResearchNoExternalCapture(t *testing.T) {
 	s := lab(t)
 	s.setup(nil)
 	w := s.workspace("lead")
-	if _, e := w.freezeResearch(task{Repos: map[string]*taskRepo{"web": {}}}, "主题", &handoverNote{}); e == nil {
-		t.Fatal("development task marked as research")
+	if _, e := w.freezeResearch(task{Repos: map[string]*taskRepo{"web": {}}}, "../主题", &handoverNote{}); e == nil {
+		t.Fatal("invalid topic on a task with code")
 	}
 	if _, e := w.researchPaths("../tmp", nil); e == nil {
 		t.Fatal("escaped workspace")

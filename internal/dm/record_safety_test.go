@@ -108,7 +108,12 @@ func TestProgressWriteProtection(t *testing.T) {
 	must(t, x.save(w))
 	a.Revision = x.Rev
 	_, e = progress(w, a)
-	wantError(t, e, "恢复")
+	must(t, e)
+	x = s.task(x.ID)
+	if x.Repos["app"].Parked != "receipt" {
+		t.Fatal("progress restored a released checkout")
+	}
+	a.Revision = x.Rev
 	a.State = "paused"
 	_, e = progress(w, a)
 	must(t, e)

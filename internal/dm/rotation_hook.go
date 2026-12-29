@@ -57,9 +57,11 @@ var promptReferences = regexp.MustCompile("(?s)```.*?```|`[^`]+`|“[^”]*”|�
 
 const dispatchHint = "dev-mgmt：实际启停默认由运维负责，ops route 核对归属和在途请求。仅查看热更新无需派单。明确的本地代办按授权范围执行。咨询不执行。"
 
-const taskChoiceHint = "仅在用户要求新建任务时，用同一弹框确认类型和任务名。类型只列开发任务、调研任务，按意图排序。沿用用户给的名称或建议一个，可直接改名。两项确认后，调研不建开发分支，开发先查高度相关的调研，单独确认代码基线。"
+const taskChoiceHint = "仅在用户要求新建任务时，弹框只确认任务名，沿用给定名称或建议一个，允许改名。可先建零仓库任务。只读、运行依赖不建分支。确定需要改哪个仓库再确认基线，已有任务用 task add。"
 
-const researchHint = "用 research find 按主题或关键词查找，含已完结任务。按 id 核对当时的快照和适用条件，区分旧交接和现稿。调研资料不决定 Git 起点。已有任务就地吸收，未要求新建时不另开任务。"
+const researchHint = "用 task results 查所有任务的成果，含已完结任务。按 id 和需要的版本核对原件、适用条件和现状，注明采纳的来源。复用成果不改变 Git 起点，未要求新建时沿用当前任务。"
+
+const checkoutHint = "先用 task context 核对本任务。复用已有工作树，已释放用 task resume。确需修改新仓库时，用 task add 预检，弹框确认范围、原因、英文分支和基线后追加。"
 
 // Match only short explicit handoff requests. Never infer one from latency,
 // conversation length, quoted examples or a question about rotation.
@@ -100,6 +102,8 @@ func (w *workspace) lifecycle(a lifecycleEvent) string {
 	}
 	if hintTask := taskPrompt(a.Prompt); hintTask != "" {
 		hint = strings.TrimSpace(hint + " " + hintTask)
+	} else if self.ownsTask(self.Task) && (strings.Contains(a.Prompt, "开始实现") || strings.Contains(a.Prompt, "开始开发") || strings.Contains(a.Prompt, "按方案实现")) {
+		hint = strings.TrimSpace(hint + " " + checkoutHint)
 	}
 	if mentionsCommitRequest(a.Prompt) {
 		hint = strings.TrimSpace(hint + " " + commitHint)
@@ -132,28 +136,41 @@ func taskPrompt(prompt string) string {
 		return false
 	}
 	task := has("任务", "分支", "task", "branch", "issue", "work item", "workitem")
-	// Only remind the agent about the dialog. The agent ranks the options
-	// from the user's goal; a keyword never selects a task type.
+	// A change to the repository set belongs to the same task.
+	if has("当前任务", "这个任务", "本任务", "existing task", "current task") &&
+		has("加上", "增补", "再加", "增加一个仓库", "创建分支", "创建一个分支", "补建分支", "新增分支", "add a repository") && !has("派生", "新任务", "另开", "新建任务") {
+		return checkoutHint
+	}
+	if has("仓库", "工作树", "worktree", "repository", " repo") {
+		switch {
+		case has("释放", "收起", "暂存工作树", "release worktree", "park "):
+			return "用 task park 预检单个工作树，先核实干净、空闲和解除挂接，确认后只释放目录，保留任务、会话和分支。"
+		case has("移除", "取消关联", "解绑仓库", "remove repo"):
+			return "用 task remove 预检单仓移除，默认保留分支。临时释放用 task park。删除本地分支须另获明确授权，不删远端。"
+		case has("追加", "加进", "纳入", "也加", "恢复工作树", "加到当前任务", "加到任务", "增加仓库", "add repo", "resume worktree") || has("当前任务", "本任务") && has("新增", "创建分支", "创建工作树", "恢复"):
+			return checkoutHint
+		}
+	}
+	if has("保存", "留存", "登记", "记录", "固化", "save ") && has("阶段成果", "任务成果", "这次成果", "实验结果", "milestone", "task result") {
+		return "需要版本时用 task result 保存结论、适用条件、引用及选定的脱敏文件。无需结束任务，日常进度用 task progress。"
+	}
 	derived := has("基于", "从当前", "派生", "以当前", "为基线", "based on", "derive", "branch from", "from task") || task && has("从", "基線", "基线", "接着")
 	question := has("怎么创建", "如何创建", "怎么新建", "如何新建", "how to create", "how do i create")
 	newTask := task && !question && (mentionsNewTask(s) || derived && has("新任务", "新分支", "branch from"))
 	// A quoted topic has already been removed. Keep the surrounding
 	// request (e.g. “吸收「某某调研」的成果”) without parsing quoted instructions.
-	research := has("调研", "研究成果", "实验结果", "实验结论", "research", "experiment results", " 的成果", " 的结论")
+	research := has("调研", "成果", "实验结果", "实验结论", "research", "experiment results", "task results", "结论", "已归档任务", "已完结任务") || has("吸收", "复用", "借鉴", "参考", "查找", "找一下", "检索") && (task || has("方案", "实现", "经验", "实验", "之前的"))
 	if research && has("吸收", "使用", "参考", "基于", "复用", "按照", "采用", "借鉴", "查找", "查一下", "找一下", "搜索", "检索", "based on", "use ", "apply ", "find ", "reuse ") {
 		if newTask {
 			return taskChoiceHint + researchHint
 		}
 		return researchHint
 	}
-	if research && has("结束", "完结", "收尾", "归档", "finish", "close", "archive") {
-		if has("已完结", "已结束", "已归档", "已经完结", "已经结束", "已经归档", "closed", "archived") {
-			return researchHint
-		}
-		return "仅用户要求完结时用 task close，先整理结论、条件、未决项和文件引用，核验完结快照。只归档获授权的独占调研会话，凭真实回执 task archived。咨询不执行。"
+	if (research || task) && has("已完结", "已结束", "已归档", "已经完结", "已经结束", "已经归档", "closed", "archived") {
+		return researchHint
 	}
-	if task && has("结束", "完结", "收尾", "回收", "归档", "finish", "close", "archive") {
-		return "结束任务先 task close 核对影响和用户选择，提取记忆，核实归档后 task archived 再回收。咨询不执行。"
+	if (task || has("调研", "research")) && has("结束", "完结", "收尾", "回收", "归档", "finish", "close", "archive") {
+		return "结束任务先 task close 核对范围，提取记忆，整理结论、限制和选定文件，核验快照。只归档获授权的独占任务会话，凭真实回执 task archived 再回收。咨询不执行。"
 	}
 	if newTask && derived {
 		return taskChoiceHint + "仅派生开发代码时用 task sources 核对来源，task plan 指定 from_task，不改父任务。"

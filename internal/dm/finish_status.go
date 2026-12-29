@@ -121,6 +121,9 @@ func finishStatus(w *workspace, a byID) (any, error) {
 			return nil, e
 		}
 		row := Object{"state": item.State, "handover": "not_recorded", "archive": "unverified"}
+		if len(item.Results) > 0 {
+			row["result_versions"] = len(item.Results)
+		}
 		var note checkpoint
 		if e = optional(w.read(checkpointPath(id), &note)); e != nil {
 			return nil, e
@@ -140,7 +143,10 @@ func finishStatus(w *workspace, a byID) (any, error) {
 				row["handover"] = "saved"
 				row["path"] = doc.Path
 				if doc.Research != nil {
-					row["research"] = doc.Research
+					row["files"] = doc.Research.Files
+					if doc.Research.Topic != "" {
+						row["research"] = doc.Research
+					}
 				}
 			} else {
 				row["handover"] = "changed_or_missing"

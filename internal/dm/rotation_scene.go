@@ -122,7 +122,7 @@ func (w *workspace) promptSafety(x session) error {
 }
 
 func rotationTaskReady(t task) bool {
-	return !slices.Contains([]string{"creating", "pending", "closing", "closed"}, t.State)
+	return openTask(t) && (t.State != "pending" || len(t.Repos) == 0)
 }
 func (w *workspace) rotationRecovery(taskID, id string) error {
 	if err := w.nativeIdle(taskID, id); err != nil {
@@ -170,6 +170,9 @@ func (w *workspace) rotationScene(x session) (rotationScene, error) {
 			return scene, errors.New("当前任务尚未就绪或正在回收")
 		}
 		evidence["task"] = t
+		if x.Role == "development" {
+			repos = nil
+		} // Compute current ownership from the task, not a legacy binding.
 		for _, id := range keys(t.Repos) {
 			tr := t.Repos[id]
 			if tr.Owner != x.ID {

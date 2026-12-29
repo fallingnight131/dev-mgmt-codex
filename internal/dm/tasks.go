@@ -10,6 +10,7 @@ import (
 )
 
 type taskRepo struct {
+	AddedFor      string            `json:"added_for,omitempty" yaml:"added_for,omitempty"`
 	PendingSync   *syncCheckpoint   `json:"pending_sync,omitempty" yaml:"pending_sync,omitempty"`
 	Rewrite       *branchRewrite    `json:"rewrite,omitempty" yaml:"rewrite,omitempty"`
 	Origin        *taskOrigin       `json:"origin,omitempty" yaml:"origin,omitempty"`
@@ -38,6 +39,9 @@ type taskRepo struct {
 	Remotes       map[string]string `json:"remote_hashes,omitempty" yaml:"remote_hashes,omitempty"`
 }
 type task struct {
+	Addition      *repoAddition        `json:"adding,omitempty" yaml:"adding,omitempty"`
+	Removed       []removedRepo        `json:"removed,omitempty" yaml:"removed,omitempty"`
+	Results       []taskResult         `json:"results,omitempty" yaml:"results,omitempty"`
 	ResearchTopic string               `json:"research_topic,omitempty" yaml:"research_topic,omitempty"`
 	Parent        string               `json:"from_task,omitempty" yaml:"from_task,omitempty"`
 	ID            string               `json:"id"`
@@ -169,15 +173,16 @@ func linked(path string, original git, branch string) (git, error) {
 }
 
 type repoRequest struct {
-	Version    string   `json:"from_version,omitempty"`
-	Commit     string   `json:"from_commit,omitempty"`
-	Files      []string `json:"carry_files,omitempty"`
-	Branch     string   `json:"branch"`
-	Base       string   `json:"base"`
-	BaseChoice string   `json:"base_choice,omitempty"`
-	Target     string   `json:"target"`
-	Owner      string   `json:"owner,omitempty"`
-	AdoptHead  string   `json:"adopt_head,omitempty"`
+	ownerChecked bool
+	Version      string   `json:"from_version,omitempty"`
+	Commit       string   `json:"from_commit,omitempty"`
+	Files        []string `json:"carry_files,omitempty"`
+	Branch       string   `json:"branch"`
+	Base         string   `json:"base"`
+	BaseChoice   string   `json:"base_choice,omitempty"`
+	Target       string   `json:"target"`
+	Owner        string   `json:"owner,omitempty"`
+	AdoptHead    string   `json:"adopt_head,omitempty"`
 }
 type createTaskArgs struct {
 	ResearchTopic string                 `json:"research_topic,omitempty"`
@@ -250,8 +255,10 @@ func (w *workspace) prepareRepo(t task, id string, in repoRequest, adopt bool) (
 		return nil, errors.New("覆盖基线时请明确目标分支 target")
 	}
 	if !adopt && t.ID != "" {
-		if err = w.dev(in.Owner, t.ID); err != nil {
-			return nil, err
+		if !in.ownerChecked {
+			if err = w.dev(in.Owner, t.ID); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		in.Owner = ""
@@ -372,8 +379,8 @@ func (w *workspace) createTask(a createTaskArgs, adopt bool) (any, error) {
 	if err := safeText(a.Title, a.Requirements); err != nil {
 		return nil, err
 	}
-	if (len(a.Repos) == 0) != a.NonCode || strings.TrimSpace(a.Title) == "" {
-		return nil, errors.New("请给出任务标题和需修改的仓库")
+	if a.NonCode && len(a.Repos) != 0 || len(a.Repos) == 0 && (adopt || a.Plan != "") || strings.TrimSpace(a.Title) == "" {
+		return nil, errors.New("请确认任务名称及本次仓库范围")
 	}
 	p, err := w.db("tasks", a.ID, "task.yaml")
 	if err != nil {
@@ -382,14 +389,15 @@ func (w *workspace) createTask(a createTaskArgs, adopt bool) (any, error) {
 	if exists(p) {
 		return nil, errors.New("任务已存在，使用 task show/repair 核对后继续")
 	}
-	if !adopt && !a.NonCode && a.Plan == "" {
+	withCode := !adopt && len(a.Repos) != 0
+	if withCode && a.Plan == "" {
 		return nil, errors.New("REQUIRES_PLAN 请先用 task plan 核对新分支及起点，由用户确认基线")
 	}
 	t, plan, err := w.prepareTask(a, adopt)
 	if err != nil {
 		return nil, err
 	}
-	if !adopt && !a.NonCode && plan.Plan != a.Plan {
+	if withCode && plan.Plan != a.Plan {
 		return plan, errors.New("PLAN_CHANGED 新分支、基线、交付目标或任务范围有变化，请重新确认")
 	}
 	// A "creating" record is sufficient for task repair, so the original
@@ -414,7 +422,7 @@ func repairTask(w *workspace, a struct {
 	ID      string `json:"id"`
 	Confirm bool   `json:"confirm"`
 }) (any, error) {
-	if err := w.require("primary"); err != nil {
+	if err := member(w); err != nil {
 		return nil, err
 	}
 	if err := approval(a.Confirm); err != nil {
@@ -424,17 +432,29 @@ func repairTask(w *workspace, a struct {
 	if err != nil {
 		return nil, err
 	}
+	if w.require("primary") != nil && (t.Addition == nil || t.Addition.Actor != w.Actor || w.taskSession(t.ID) != nil) {
+		return nil, errors.New("请由主会话或发起追加的任务会话恢复")
+	}
 	if t.State != "creating" {
 		return t, errors.New("只可修复创建中断的任务")
 	}
 	return w.createTrees(t)
 }
 func (w *workspace) createTrees(t task) (any, error) {
-	if e := w.linkIssues(t); e != nil {
-		return t, e
+	// Repair only the newly authorized trees. Other repositories may have
+	// progressed, be dirty, parked, or have an independent writer.
+	ids := keys(t.Repos)
+	if t.Addition != nil {
+		if err := w.activateOwners(t); err != nil {
+			return t, err
+		}
+		ids = t.Addition.Repos
+	} else if err := w.linkIssues(t); err != nil {
+		return t, err
 	}
 	pending := false
-	for id, tr := range t.Repos {
+	for _, id := range ids {
+		tr := t.Repos[id]
 		c, err := w.catalog()
 		if err != nil {
 			return t, err
@@ -494,6 +514,7 @@ func (w *workspace) createTrees(t task) (any, error) {
 		}
 		return t, nil
 	}
+	t.Addition = nil
 	t.State = "developing"
 	if pending {
 		t.State = "pending"

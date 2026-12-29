@@ -232,27 +232,78 @@ const instructions = `
 
 需要核对当前任务时用 dev-mgmt status brief。查看已有页面先核对 ops entry 和工作树，优先复用开发服务器的热更新。启停默认用 ops route 分派运维，按服务核实运行方式、版本与占用。用户明确授权时可代办本地操作。安装依赖、局部构建和测试可用 dev-mgmt run --service 服务名 -- 程序 参数，特殊工具可用 workspace env。临时文件与依赖放在 .dev-mgmt/cache/，本地数据库和日志放在 .dev-mgmt/local/ 下。保留 Docker 自管存储及用户指定的外部输出。
 
-收到 Issue 或 Work Item 时核对归属并弹框确认。` + taskChoiceHint + `开发分支用英文名，用 task plan 核对起点，弹框让用户选推荐基线、获取最新基线或自行输入。派生开发任务用 task sources 定位，task plan 带 from_task，确认来源版本。子任务可独立推送，合入前复核依赖。
+收到 Issue 或 Work Item 时核对归属并弹框确认。` + taskChoiceHint + `分支用英文名。新建时用 task plan，追加时用 task add，弹框可选推荐基线、授权获取最新、自行输入或暂缓。仅继承代码时用 task sources 核对来源及 from_task。单仓释放用 task park，恢复用 task resume，明确解除关联用 task remove，默认保留分支。
+
+用 task result 保存值得复用的阶段成果，用 task results 按任务、关键词和版本查找进行中及已完结的成果。核实原件和适用性后按需引用，独立选择代码基线。
 
 结束任务先用 task close 列范围，弹框选全部、仅本任务或归档保留分支。先提取并回读记忆，核实实际归档后用 task archived 回收。沿用项目已确认的提交规范。缺省用英文 type(scope) 前缀，说明和正文默认跟随用户的语言。按用户指令同步、提交、推送、发布、合并和完结。禁止将本机秘密写入记忆、快照、命令行及交付件。按风险选择验证范围、执行器和证据，核实原生工具的实际结果。只有用户明确提出才轮换会话。
 <!-- /dev-mgmt:workspace -->
 `
 
 // Only exact, unedited workspace templates stay at the project root when
-// relocating a repository. Existing projects may still have the v0.12–0.13 text.
+// relocating a repository. Existing projects may still have the v0.12–0.15 text.
 func (w *workspace) hasSeedInstructions() bool {
-	const previousSize = 2030
-	const previousHash = "eddf3926fd19b93eafab6cfb5c0a5107606f34e173cab8458ea1cec4a8a14dd2"
+	return w.instructionSeed(true) != ""
+}
+
+func (w *workspace) instructionSeed(includeCurrent bool) string {
+	const old = "eddf3926fd19b93eafab6cfb5c0a5107606f34e173cab8458ea1cec4a8a14dd2"
+	const typed = "067cd7d711f9da46afbcf9e30a93660d4586f275371c97c1bcef19089858d1eb"
 	path, err := w.path("AGENTS.md")
 	if err != nil {
-		return false
+		return ""
 	}
 	st, err := os.Lstat(path)
-	if err != nil || !st.Mode().IsRegular() || (st.Size() != int64(len(instructions)) && st.Size() != previousSize) {
-		return false
+	if err != nil || !st.Mode().IsRegular() || (st.Size() != 2030 && st.Size() != 2280 && (!includeCurrent || st.Size() != int64(len(instructions)))) {
+		return ""
 	}
 	data, err := os.ReadFile(path)
-	return err == nil && (string(data) == instructions || digest(data) == previousHash)
+	hash := digest(data)
+	if err == nil && (hash == old || hash == typed || includeCurrent && string(data) == instructions) {
+		return hash
+	}
+	return ""
+}
+
+type upgradeArgs struct {
+	Plan    string `json:"plan"`
+	Confirm bool   `json:"confirm"`
+}
+
+// No bulk conversion. Older task records are read in place. Only the exact
+// obsolete plugin template may be replaced after reviewing its new text.
+func upgradeWorkspace(w *workspace, in upgradeArgs) (any, error) {
+	if err := w.require("primary"); err != nil {
+		return nil, err
+	}
+	before := w.instructionSeed(false)
+	if before == "" {
+		if in.Confirm {
+			return nil, errors.New("未匹配旧版原始模板，已保留 AGENTS.md")
+		}
+		return Object{"eligible": false}, nil
+	}
+	plan := fingerprint([]string{w.Root, before, instructions})
+	if !in.Confirm {
+		return Object{"eligible": true, "path": "AGENTS.md", "plan": plan, "instructions": instructions}, nil
+	}
+	if in.Plan != plan {
+		return nil, errors.New("PLAN_CHANGED 请重新核对工作区规则")
+	}
+	path, err := w.path("AGENTS.md")
+	if err != nil {
+		return nil, err
+	}
+	err = replaceFile(path, []byte(instructions), func(string) error {
+		if w.instructionSeed(false) != before {
+			return errors.New("AGENTS.md 已变化，保留原件")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return Object{"updated": "AGENTS.md", "previous": before, "current": digest([]byte(instructions))}, nil
 }
 
 func appendBlock(p, marker, block string) error {

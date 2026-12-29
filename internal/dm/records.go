@@ -34,7 +34,7 @@ type researchArgs struct {
 }
 
 func research(w *workspace, in researchArgs) (any, error) {
-	if e := w.require("primary", "research"); e != nil {
+	if e := w.require("primary", "research", "development"); e != nil {
 		return nil, e
 	}
 	if !portable(in.Topic) || safeText(in.Topic, in.Content) != nil {
@@ -134,7 +134,7 @@ func progress(w *workspace, in progressArgs) (any, error) {
 	if e = safeObject(in); e != nil {
 		return nil, e
 	}
-	if in.Summary == "" || slices.Contains([]string{"creating", "closed", "closing", "pending"}, t.State) {
+	if in.Summary == "" || !openTask(t) || t.State == "pending" && len(t.Repos) > 0 {
 		return nil, errors.New("请检查摘要或任务状态")
 	}
 	if t.Summary == in.Summary && (in.State == "" || t.State == in.State) {
@@ -154,12 +154,6 @@ func progress(w *workspace, in progressArgs) (any, error) {
 			for repo := range t.Repos {
 				if err := w.nativeIdle(t.ID, repo); err != nil {
 					return nil, err
-				}
-			}
-		} else {
-			for _, r := range t.Repos {
-				if r.Parked != "" {
-					return nil, errors.New("请先恢复已释放的任务工作树")
 				}
 			}
 		}
@@ -321,7 +315,7 @@ func (w *workspace) storeIssue(i issue, selected string) (any, error) {
 		}
 		// An interrupted write can leave only the issue-side link. A new
 		// assignment must not alter any other task, especially a closed one.
-		if (selected == "" || selected == id) && canRoute(t) && !slices.Contains(t.Issues, i.ID) {
+		if (selected == "" || selected == id) && openTask(t) && !slices.Contains(t.Issues, i.ID) {
 			pending = append(pending, t)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 )
 
 type handoverNote struct {
+	Files         []string `json:"files,omitempty" yaml:"files,omitempty"`
 	ResearchTopic string   `json:"research_topic,omitempty" yaml:"research_topic,omitempty"`
 	Applicability string   `json:"applicability,omitempty" yaml:"applicability,omitempty"`
 	Progress      string   `json:"progress"`
@@ -52,7 +53,11 @@ func (r *rotation) noteDir() string {
 
 func (w *workspace) writeHandover(r *rotation, n handoverNote, scene rotationScene) error {
 	var text strings.Builder
-	fmt.Fprintf(&text, "# %s · 会话交接\n\n职责 %s · 任务 %s · 记忆版本 %d\n\n", r.Title, r.Source.Role, r.Source.Task, scene.Memory)
+	if r.Source.Role == "result" {
+		fmt.Fprintf(&text, "# %s · 任务 %s 阶段成果\n\n", r.Title, r.Source.Task)
+	} else {
+		fmt.Fprintf(&text, "# %s · 会话交接\n\n职责 %s · 任务 %s · 记忆版本 %d\n\n", r.Title, r.Source.Role, r.Source.Task, scene.Memory)
+	}
 	text.WriteString("仅供核实工作现场，旧会话的操作授权不转移。stale 和 pending 记录必须重新核实。\n")
 	for _, section := range [][2]string{
 		{"当前进度", n.Progress}, {"已确认的决定", n.Decisions}, {"适用条件与限制", n.Applicability}, {"未决事项", n.Open}, {"下一步", n.Next},

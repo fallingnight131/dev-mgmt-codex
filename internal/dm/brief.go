@@ -42,6 +42,10 @@ func briefStatus(w *workspace, _ empty) (any, error) {
 				trees[id] = Object{"path": tr.Worktree, "branch": tr.Branch, "parked": tr.Parked != ""}
 			}
 		}
+		if self.Role == "development" {
+			self.Repositories = keys(trees)
+			out["session"] = self
+		}
 		out["task"] = Object{"id": t.ID, "state": t.State, "revision": t.Rev, "worktrees": trees}
 	}
 	return out, nil

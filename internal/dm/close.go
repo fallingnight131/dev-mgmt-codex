@@ -330,14 +330,7 @@ func closeTask(w *workspace, in closeArgs) (any, error) {
 			return p, errors.New("工作树仍存在")
 		}
 		if r.Head != "" {
-			listing, e := g.run("worktree", "list", "--porcelain", "-z")
-			if e != nil {
-				return p, e
-			}
-			if slices.Contains(paths(listing), "branch refs/heads/"+r.Branch) {
-				return p, errors.New("分支仍被其他工作树占用")
-			}
-			if _, e = g.run("update-ref", "-d", "refs/heads/"+r.Branch, r.Head); e != nil {
+			if e = removeLocalRef(g, r.Branch, r.Head); e != nil {
 				return p, e
 			}
 		}

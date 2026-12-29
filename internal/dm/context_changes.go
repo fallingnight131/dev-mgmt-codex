@@ -76,6 +76,9 @@ func briefChanges(w *workspace, q briefQuery) (any, error) {
 	}
 	data := v.(Object)
 	data["guidance"] = w.Config.Guidance.resolve(q.Repo, q.Scenario)
+	if w.instructionSeed(false) != "" {
+		data["upgrade"] = "旧版插件模板可用 workspace upgrade 预览。无需重新初始化，确认后仅更新 AGENTS.md。"
+	}
 	return sections(data, q.Since), nil
 }
 func contextChanges(w *workspace, q contextQuery) (any, error) {

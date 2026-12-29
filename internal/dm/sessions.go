@@ -66,6 +66,11 @@ func bindSession(w *workspace, a bindArgs) (any, error) {
 		return nil, err
 	}
 	x := a.Session
+	// The neutral public role shares the established on-disk writer role.
+	// Both old workflows and session rotation can keep their original IDs.
+	if x.Role == "task" {
+		x.Role = "development"
+	}
 	if err := valid(x.ID); err != nil {
 		return nil, err
 	}

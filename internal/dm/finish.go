@@ -31,6 +31,7 @@ type finishPlan struct {
 	Blocked     []string    `json:"blocked"`
 }
 type finishDocument struct {
+	Unified  bool             `json:"unified,omitempty" yaml:"unified,omitempty"`
 	Research *researchEdition `json:"research,omitempty" yaml:"research,omitempty"`
 	Path     string           `json:"path"`
 	Hash     string           `json:"sha256"`
@@ -259,6 +260,18 @@ func finishTask(w *workspace, a finishTaskArgs) (any, error) {
 func (w *workspace) finishScene(m closePlan, mode string) (rotationScene, string, error) {
 	scene := rotationScene{}
 	var checks []string
+	if mode != "park" {
+		t, e := w.task(m.ID)
+		if e != nil {
+			return scene, "", e
+		}
+		for i, saved := range t.Results {
+			if !saved.valid(t.ID, i+1) || w.verifyFinishNote(saved.Document) != nil {
+				return scene, "", errors.New("阶段成果或原件已变化，请先核对")
+			}
+			checks = append(checks, fingerprint(saved))
+		}
+	}
 	idx, e := w.memoryIndex()
 	if e != nil {
 		return scene, "", e
@@ -311,9 +324,16 @@ func (w *workspace) finishHandover(m closePlan, n handoverNote, turns map[string
 		return doc, e
 	}
 	if mode != "park" {
+		doc.Unified = true
 		doc.Research, e = w.freezeResearch(t, m.ResearchTopic, &n)
 		if e != nil {
 			return doc, e
+		}
+		for _, saved := range t.Results {
+			n.References = append(n.References, saved.Title+" → "+meta+"/"+saved.Document.Path)
+		}
+		for _, old := range t.Removed {
+			n.References = append(n.References, fmt.Sprintf("已移除 %s · %s @ %s", old.Repo, old.Record.Branch, old.Head))
 		}
 	}
 	for _, sid := range m.Sessions {

@@ -17,7 +17,9 @@ func TestTaskIntentValidation(t *testing.T) {
 		func(a *createTaskArgs) { a.Confirm = false },
 		func(a *createTaskArgs) { a.ID = "../bad" },
 		func(a *createTaskArgs) { a.Requirements = sampleAssignment + "dummy-input" },
-		func(a *createTaskArgs) { a.NonCode = false },
+		func(a *createTaskArgs) { a.Title = " " },
+		func(a *createTaskArgs) { a.Plan = "unrelated-plan" },
+		func(a *createTaskArgs) { a.Repos = map[string]repoRequest{"web": {Branch: "feat/report"}} },
 		func(a *createTaskArgs) { a.Issues = []string{"unknown"} },
 		func(a *createTaskArgs) { a.Depends = []string{"missing"} },
 		func(a *createTaskArgs) {
