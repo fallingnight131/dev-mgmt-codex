@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.16.1 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.17.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.16.1_windows_amd64.zip` | `dev-mgmt_0.16.1_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.16.1_darwin_amd64.zip` | `dev-mgmt_0.16.1_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.16.1_linux_amd64.zip` | `dev-mgmt_0.16.1_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.17.0_windows_amd64.zip` | `dev-mgmt_0.17.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.17.0_darwin_amd64.zip` | `dev-mgmt_0.17.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.17.0_linux_amd64.zip` | `dev-mgmt_0.17.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -82,7 +82,7 @@ codex plugin list --marketplace dev-mgmt-codex --json
 
 - **新装、升级、重装和迁移后都要检查 Hooks 并向用户反馈。** 在源码和市场目录外，从安装回执的 `installedPath` 调用 `bin/dev-mgmt doctor hooks`，Windows 使用 `bin/dev-mgmt.exe doctor hooks`。检查退出码、`ok`、`version` 和 Git 版本。普通目录显示 `initialized: false` 正常。命令通过后仍需按[审核说明](#审核可选的会话钩子)检查 `data.hooks.events`，用用户的语言报告需要处理的项。无需等待用户决定是否信任才能完成安装。
 - 在新会话或刷新后的 `skills/list` 核对只有一个启用的 `dev-mgmt:workspace`，技能和图标位于安装副本内。对照安装前记录，确认其他插件的来源、文件、版本和启用状态未变。报告版本、实际来源目录和安装路径。
-- Windows 重装若同时遇到 `failed to back up plugin cache entry` 和 `os error 5`，先核对本插件是否被占用，稍候最多重试两次。不要强制结束其他程序。
+- Windows 重装遇到 `os error 5`，且提示 `failed to back up plugin cache entry` 或 `failed to detach plugin cache entry` 时，先核对本插件是否被占用和原安装是否完好。确认尚未替换后，稍候最多重试两次。仍失败就保留现场，不强制结束程序或手工清空安装缓存。
 
 ### 升级与迁移
 
@@ -129,6 +129,10 @@ codex plugin list --marketplace dev-mgmt-codex --json
 v0.12.0 移除了 `PostCompact`。安装后在项目外用实际安装副本检查 `doctor hooks`，看两项各自的状态。信任状态由客户端决定。仍加载旧版的长会话先刷新插件或重启客户端，核对版本和生效的技能。
 
 ### 旧工作区兼容
+
+**v0.17.0 支持[跨技术栈缓存管理](README.md#缓存复用和清理)。** 无需重新初始化或改现有脚本。升级本身不扫描、接管、移动或清理旧缓存。原配置、历史任务和未选择缓存的完结计划沿用既有行为。没有 `.dev-mgmt/local/caches.yaml` 时按空索引处理，首次经确认登记才创建。用户要求整理时，先用 `cache inspect` 按项目内路径盘点，再经核实原位登记。不能从目录名、日期或任务号推断可删。解除登记只改索引。
+
+回退前用新版完成已开始的含缓存交接，并用 `cache recover` 核实中断现场。旧程序不处理新票据或索引。保留这些文件和原缓存，切回新版后可继续核对。本次没有新增或修改 Hook 命令，更新后仍按客户端实际信任状态处理。
 
 **v0.16.1 补充[项目成果保存规则](README.md#项目成果保存在哪里)。** 使用新版技能后，已初始化项目同样遵循工作区优先的保存和回复约定，不依赖重新初始化、模板更新或 Hook 信任状态。已有项目目录、文档导航、任务、版本和索引保持原样。新建文档导航会列出报告与交付目录。
 

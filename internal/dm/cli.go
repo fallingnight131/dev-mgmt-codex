@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const Version = "0.16.1"
+const Version = "0.17.0"
 
 type Object = map[string]any
 type empty struct{}
@@ -48,6 +48,10 @@ func decode(data []byte, dst any) error {
 }
 
 var actions = map[string]handler{
+	"cache inspect":          command(inspectCache),
+	"cache register":         command(registerCache),
+	"cache clean":            command(cleanCache),
+	"cache recover":          command(recoverCache),
 	"reconcile":              command(reconcile),
 	"acceptance withdraw":    command(withdrawAcceptance),
 	"acceptance concurrency": command(setConcurrency),
@@ -348,6 +352,10 @@ func execute(args []string, stdin io.Reader) (any, error) {
 		if err = w.readConfig(); err != nil {
 			return nil, err
 		}
+	}
+	if name == "cache inspect" {
+		unlock() // Only an explicit path requests a potentially large, advisory scan.
+		return f(w, data)
 	}
 	if name == "workspace audit" {
 		var a auditArgs

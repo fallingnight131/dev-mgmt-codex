@@ -184,6 +184,7 @@ func parkTree(w *workspace, in parkArgs) (any, error) {
 		return plan, errors.New("存在未恢复记录")
 	}
 	if !in.Confirm {
+		plan["cache_candidates"] = w.cacheHint(t.ID)
 		return plan, nil
 	}
 	if (t.State != "paused" || in.Plan != "") && in.Plan != plan["plan"] {

@@ -3,6 +3,8 @@ package dm
 import "os"
 
 type envArgs struct {
+	Cache    string `json:"cache"`
+	CacheKey string `json:"cache_key"`
 	Instance string `json:"instance_id"`
 	Profile  string `json:"profile"`
 	Service  string `json:"service"`
@@ -16,6 +18,9 @@ func workspaceEnv(w *workspace, in envArgs) (any, error) {
 	}
 	env, err := w.scopedEnv(in.Profile, in.Service, in.Instance)
 	if err != nil {
+		return nil, err
+	}
+	if err = w.bindCache(in, "", env); err != nil {
 		return nil, err
 	}
 	return Object{"root": w.Root, "env": env}, nil

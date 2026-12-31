@@ -7,12 +7,13 @@ import (
 )
 
 type finishReceipt struct {
-	ID       string              `json:"id"`
-	Ticket   string              `json:"ticket"`
-	Turns    map[string]string   `json:"turns"`
-	Receipts map[string]string   `json:"receipts"`
-	Detached map[string][]string `json:"detached"`
-	Confirm  bool                `json:"confirm"`
+	CacheIdle bool                `json:"cache_idle,omitempty" yaml:"cache_idle,omitempty"`
+	ID        string              `json:"id"`
+	Ticket    string              `json:"ticket"`
+	Turns     map[string]string   `json:"turns"`
+	Receipts  map[string]string   `json:"receipts"`
+	Detached  map[string][]string `json:"detached"`
+	Confirm   bool                `json:"confirm"`
 }
 
 func archiveFinish(w *workspace, in finishReceipt) (any, error) {
@@ -100,7 +101,10 @@ func archiveFinish(w *workspace, in finishReceipt) (any, error) {
 	proof := fingerprint(in)
 	if rec.Stage == "prepared" {
 		check, e := w.planFinish(finishTaskArgs{ID: scope.ID, Mode: scope.Mode, Preserve: scope.Preserve})
-		if e != nil || check.Plan != scope.Plan || len(check.Blocked) > 0 {
+		// Revalidate Git and handovers independently. Cache drift cannot
+		// invalidate an archive receipt or widen a cleanup authorization.
+		check.Cache = scope.Cache
+		if e != nil || check.hash() != scope.Plan || len(check.Blocked) > 0 {
 			return rec, errors.New("PLAN_CHANGED 计划或现场已变化，保留所有工作树")
 		}
 		rec.Stage, rec.Proof = "applying", proof
@@ -140,10 +144,17 @@ func archiveFinish(w *workspace, in finishReceipt) (any, error) {
 		rec.Started = false
 		if rec.Next == len(scope.Members) {
 			rec.Stage = "done"
+			if scope.Cache != nil {
+				rec.CacheState = "pending"
+			}
 		}
 		if e = w.save(finishFile(in.ID), rec); e != nil {
 			return nil, e
 		}
+	}
+	if scope.Cache != nil {
+		rec.CacheState = w.retireCaches(scope, in.CacheIdle)
+		return rec, w.save(finishFile(in.ID), rec)
 	}
 	return rec, nil
 }

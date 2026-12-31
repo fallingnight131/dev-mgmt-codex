@@ -28,6 +28,7 @@ type removeArgs struct {
 }
 
 type removalPlan struct {
+	Caches   any    `json:"cache_candidates,omitempty" yaml:"-"`
 	ID       string `json:"id"`
 	Revision int    `json:"revision"`
 	Entry    retire `json:"repository"`
@@ -36,7 +37,7 @@ type removalPlan struct {
 }
 
 func (p removalPlan) hash(w *workspace, tr *taskRepo) string {
-	p.Plan = ""
+	p.Plan, p.Caches = "", nil
 	return fingerprint([]any{"task remove", w.Root, p, tr})
 }
 
@@ -133,6 +134,7 @@ func removeRepo(w *workspace, in removeArgs) (any, error) {
 		p.Plan = p.hash(w, tr)
 	}
 	if !in.Confirm {
+		p.Caches = w.cacheHint(t.ID)
 		return p, nil
 	}
 	if !in.Idle || tr.Attached && !in.Detached || p.Plan != in.Plan || p.Delete != in.Delete {

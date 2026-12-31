@@ -35,3 +35,4 @@
 - 首次收录图片后，可在 `artifacts/figures/index.html` 浏览项目图册，通过 `figure find` 查看原图和历史版本。
 - 任务进度、会话记忆和可执行的运维配置分别保存在 `.dev-mgmt/tasks/`、`.dev-mgmt/memory/` 和 `.dev-mgmt/operations/`。
 - 临时下载和依赖缓存在 `.dev-mgmt/cache/`。本机数据库与日志分别在 `.dev-mgmt/local/data/` 和 `.dev-mgmt/local/logs/`，使用 `dev-mgmt run --service 服务名 -- 程序 参数` 执行前台任务，可用 `workspace env` 查目录。服务启动先用 `ops route`，整理散落文件时可用 `workspace audit` 只读检查。
+- 缓存优先复用。`cache inspect` 按需盘点，`cache register` 经核实后原位登记，`cache clean` 预估可释放空间和重建代价。任务完结只回收明确授权的专属缓存，中断后用 `cache recover` 核对。

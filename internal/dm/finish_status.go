@@ -98,6 +98,10 @@ func finishStatus(w *workspace, a byID) (any, error) {
 		return nil, e
 	}
 	out := Object{"id": t.ID, "stage": rec.Stage, "mode": rec.Scope.Mode, "remote_live": false}
+	if rec.Scope.Cache != nil {
+		out["cache_state"] = rec.CacheState
+		out["cache"] = rec.Scope.Cache
+	}
 	ids := []string{t.ID}
 	if rec.Stage != "" {
 		if rec.Scope.ID != t.ID || rec.Scope.hash() != rec.Scope.Plan || rec.Ticket != fingerprint([]any{rec.Scope.Plan, rec.Documents, rec.Turns}) {

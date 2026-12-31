@@ -10,6 +10,7 @@ import (
 // A finish is a two-phase protocol. No worktree can disappear at prepare
 // time. Finalization needs the exact handovers and desktop receipts.
 type finishTaskArgs struct {
+	CacheIDs      []string                `json:"cache_ids"`
 	ReplaceTicket string                  `json:"replace_ticket"`
 	ID            string                  `json:"id"`
 	Mode          string                  `json:"mode"`
@@ -21,6 +22,7 @@ type finishTaskArgs struct {
 	Confirm       bool                    `json:"confirm"`
 }
 type finishPlan struct {
+	Cache       *cacheGrant `json:"cache,omitempty" yaml:"cache,omitempty"`
 	Workspace   string      `json:"workspace"`
 	ID          string      `json:"id"`
 	Mode        string      `json:"mode"`
@@ -39,14 +41,15 @@ type finishDocument struct {
 	Inputs   string           `json:"inputs"`
 }
 type finishRecord struct {
-	Scope     finishPlan                `json:"scope"`
-	Documents map[string]finishDocument `json:"documents"`
-	Turns     map[string]string         `json:"turns"`
-	Ticket    string                    `json:"ticket"`
-	Stage     string                    `json:"stage"`
-	Next      int                       `json:"next"`
-	Started   bool                      `json:"started"`
-	Proof     string                    `json:"proof"`
+	CacheState string                    `json:"cache_state,omitempty" yaml:"cache_state,omitempty"`
+	Scope      finishPlan                `json:"scope"`
+	Documents  map[string]finishDocument `json:"documents"`
+	Turns      map[string]string         `json:"turns"`
+	Ticket     string                    `json:"ticket"`
+	Stage      string                    `json:"stage"`
+	Next       int                       `json:"next"`
+	Started    bool                      `json:"started"`
+	Proof      string                    `json:"proof"`
 }
 
 func finishFile(id string) string { return "state/task-finish/" + id + ".yaml" }
@@ -138,6 +141,16 @@ func (w *workspace) planFinish(a finishTaskArgs) (finishPlan, error) {
 	if len(p.Members) == 0 {
 		return p, errors.New("所选范围已结束")
 	}
+	if len(a.CacheIDs) != 0 {
+		if a.Mode == "park" {
+			return p, errors.New("暂停保留缓存，需要时另用 cache clean 评估")
+		}
+		g, _, err := w.finishCaches(a.CacheIDs, p.policy().scope)
+		if err != nil {
+			return p, err
+		}
+		p.Cache = &g
+	}
 	p.Plan = p.hash()
 	return p, nil
 }
@@ -206,7 +219,7 @@ func finishTask(w *workspace, a finishTaskArgs) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return Object{"choices": []string{"tree", "single", "park"}, "id": a.ID, "title": p.Title, "research_topic": p.ResearchTopic, "state": p.State, "descendants": ids, "repositories": p.Repos, "sessions": p.Sessions, "audit": w.auditSummary(a.ID), "blocked": p.Blocked, "pending": rec}, nil
+		return Object{"choices": []string{"tree", "single", "park"}, "id": a.ID, "title": p.Title, "research_topic": p.ResearchTopic, "state": p.State, "descendants": ids, "repositories": p.Repos, "sessions": p.Sessions, "audit": w.auditSummary(a.ID), "blocked": p.Blocked, "pending": rec, "cache_candidates": w.cacheHint(append(slices.Clone(ids), a.ID)...)}, nil
 	}
 	p, e := w.planFinish(a)
 	if e != nil || !a.Confirm {

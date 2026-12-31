@@ -19,7 +19,7 @@ import (
 var errRunTimeout = errors.New("RUN_TIMEOUT 命令超时")
 var errRunInterrupted = errors.New("RUN_INTERRUPTED 命令已中断")
 
-const runUsage = "dev-mgmt [--root PATH] [--session ID] run --service NAME [--profile NAME] [--instance ID] [--task ID] [--repo ID] [--isolated] [--check NAME --toolchain ID --test-env ID [--sample FILE]... [--reuse]] [--cwd SUBDIR] [--timeout 30m] -- PROGRAM [ARG...]"
+const runUsage = "dev-mgmt [--root PATH] [--session ID] run --service NAME [--profile NAME] [--instance ID] [--task ID] [--repo ID] [--isolated] [--cache ID --cache-key KEY] [--check NAME --toolchain ID --test-env ID [--sample FILE]... [--reuse]] [--cwd SUBDIR] [--timeout 30m] -- PROGRAM [ARG...]"
 
 // Options after the separator belong entirely to the child, even --version.
 func runIndex(args []string) int {
@@ -63,6 +63,8 @@ func parseRun(args []string) (runOptions, error) {
 	f.StringVar(&r.Profile, "profile", "", "")
 	f.StringVar(&r.Instance, "instance", "", "")
 	f.StringVar(&r.Service, "service", "", "")
+	f.StringVar(&r.Cache, "cache", "", "")
+	f.StringVar(&r.CacheKey, "cache-key", "", "")
 	f.DurationVar(&r.timeout, "timeout", 30*time.Minute, "")
 	i := slices.Index(args, "--")
 	if i < 0 || i+1 >= len(args) || f.Parse(args[:i]) != nil || f.NArg() != 0 || args[i+1] == "" || r.timeout <= 0 || valid(r.Service) != nil {
@@ -180,6 +182,9 @@ func (w workspace) reserveRun(r runOptions) (runScope, error) {
 	if e != nil {
 		return scope, e
 	}
+	if e = w.bindCache(r.envArgs, r.task, scope.env); e != nil {
+		return scope, e
+	}
 	if r.isolated {
 		release, e := w.readerLease(runLease(w.Actor))
 		if e != nil {
@@ -196,6 +201,16 @@ func (w workspace) reserveRun(r runOptions) (runScope, error) {
 	}
 	if e == nil && w.Config.Acceptance.Max > 1 {
 		scope.release, e = w.claimRun(r, scope.release)
+	}
+	if e == nil && r.Cache != "" {
+		var free func()
+		free, e = w.lock("cache-" + fingerprint(r.Cache))
+		owner := scope.release
+		if e != nil {
+			owner()
+			return runScope{}, e
+		}
+		scope.release = func() { free(); owner() }
 	}
 	return scope, e
 }

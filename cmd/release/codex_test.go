@@ -89,9 +89,10 @@ func runJSON(t *testing.T, cwd string, result any, exe string, args ...string) {
 		// Retry only the native add failure before Codex replaced that cache.
 		if attempt < 2 && runtime.GOOS == "windows" && exe == "codex" &&
 			len(args) == 4 && args[0] == "plugin" && args[1] == "add" && strings.HasPrefix(args[2], "dev-mgmt@") &&
-			bytes.Contains(exit.Stderr, []byte("failed to back up plugin cache entry")) &&
+			(bytes.Contains(exit.Stderr, []byte("failed to back up plugin cache entry")) ||
+				bytes.Contains(exit.Stderr, []byte("failed to detach plugin cache entry"))) &&
 			bytes.Contains(exit.Stderr, []byte("(os error 5)")) {
-			t.Logf("Windows denied cache backup, retrying native add (%d/2)", attempt+1)
+			t.Logf("Windows denied cache replacement, retrying native add (%d/2)", attempt+1)
 			time.Sleep(time.Duration(attempt+1) * time.Second)
 			continue
 		}
