@@ -6,6 +6,7 @@
 | --- | --- |
 | 普通开发、验证、启动、重启、切换版本 | 沿用兼容的目录或已验证的产物。没有新需求就不盘点、不清理、不弹框。无后台扫描和定期淘汰。 |
 | 磁盘可能不足、大型构建或解压前 | 可用 `cache inspect` 传 `{"need_bytes":10737418240}`，示例预计需要 10 GiB。仅查项目盘可用量与索引。空间不足时说明估算和选项，不擅自清理或改盘。 |
+| 同步主干、依赖、工具链或构建选项变化 | 复核受影响的[项目编译方案](builds.md)和已验证的输入。新方案成功前保留旧缓存，不在切换或变基中清理。 |
 | 一次性检查、试验结束 | 先核实[原件和证据](acceptance.md#项目成果落盘)已保存。仅对本轮专属且已授权回收的临时目录按 ID 预检和执行。没把握就保留。 |
 | 释放工作树、移除仓库、暂停任务 | 看 `cache_candidates`，核查其余仓库、运行版本及恢复需求。默认保留外置缓存，不把释放工作树当成额外删除授权。 |
 | 完结任务 | [纳入原有确认](#完结时回收)。仅处理获准并实际结束的任务。 |
@@ -18,7 +19,7 @@
 
 | 技术栈 | 适合复用的内容 | 隔离或保留的内容 |
 | --- | --- | --- |
-| Rust、C/C++、Zig | 已配置的依赖下载、兼容的编译缓存。按仓库、工具链、目标和构建选项选稳定目录 | 分开并发写入者。Cargo 混合目录优先只登记 `debug/incremental`、`debug/deps` 等核实过的子目录。保留启动、回退所依赖的二进制和清单。 |
+| Rust、C/C++、Zig | 已配置的依赖下载、兼容的编译缓存。按仓库、工具链、目标和构建选项选稳定目录 | Cargo 的混合增量目录可登记为 `group`，不要按哈希或时间推断用途。保留启动、回退所依赖的二进制和清单。独立 CMake 构建树单独复核。 |
 | Go、.NET | 沿用项目内模块、NuGet 包和支持并发的构建缓存 | 不混用不同工具链、目标、运行时或带本机路径的专属输出。 |
 | Node.js、前端 | 共享兼容的包下载或内容存储 | `node_modules`、开发服务器缓存等按工作树和锁文件隔离。硬链接可能仍被其他树使用。 |
 | Python、数据与实验 | 复用 pip、uv 的下载和匹配解释器与平台的包 | 区分虚拟环境、训练数据、权重和可重建的临时文件。保留[实验原件](experiments.md)。 |
@@ -36,39 +37,68 @@
 
 ```json
 {"entries":[
-  {"id":"api-target","scope":"task","task":"1001","kind":"location","path":".dev-mgmt/cache/packages/cargo/target/1001","env":"CARGO_TARGET_DIR","key":"api-win64-debug"},
-  {"id":"api-inc","scope":"task","task":"1001","kind":"incremental","path":".dev-mgmt/cache/packages/cargo/target/1001/debug/incremental"},
+  {"id":"api-target-1001","scope":"task","task":"1001","kind":"location","path":".dev-mgmt/cache/packages/cargo/target/1001","env":"CARGO_TARGET_DIR","key":"api-win64-debug"},
+  {"id":"api-inc","scope":"task","task":"1001","repo":"app","module":"api","kind":"group","path":".dev-mgmt/cache/packages/cargo/target/1001/debug/incremental"},
   {"id":"old-build","scope":"orphan","kind":"build","path":".dev-mgmt/cache/legacy/retired-build"}
 ]}
 ```
 
-只提交实际核实过的项。`scope` 取 `shared`（项目共享，保留）、`task`（必须有真实 `task`）或 `orphan`（已核实废弃且目录仍在）。主会话和运维统筹，开发会话限自己任务。`kind` 取 `dependency`、`build`、`incremental`、`temporary` 或 `location`。最后一种只绑定本任务的混合复用入口，必须有 `key`，其下只可登记同一任务不带 `key` 的回收项。其他路径不能重叠。
+只提交实际核实过的项。`scope` 取 `shared`（项目共享，保留）、`task`（必须有真实 `task`）或 `orphan`（已核实废弃且目录仍在）。主会话和运维统筹，开发会话限自己任务。`kind` 取 `dependency`、`build`、`incremental`、`temporary`、`location` 或 `group`。`location` 只绑定本任务的混合复用入口，必须有 `key`，其下只可登记同一任务不带 `key` 的回收项或组。其他路径不能重叠。
+
+旧索引继续有效。`repo`、`module` 是可选筛选标签。已登记的任务专属 `build`、`incremental` 或 `temporary` 若不带 `key`，可按同一 ID、路径和归属预检后改为 `group`，也可补原本缺失的标签。不得借此更改绑定、目录或归属。组内已有独立登记项时保留旧边界，不重复登记父目录。先统一使用新版客户端，再启用组和新增字段。回退见[升级说明](setup.md)。
 
 使用工作区相对路径和正斜线。新专属目录可放 `.dev-mgmt/cache/tasks/<任务>/<仓库>/<用途>`。默认包库、应用缓存、实例临时根等保持共享。不要登记管理目录、敏感配置、外部路径、链接或不受控的挂载点。登记本身不证明可以删除。
 
 ## 使用登记的目录
 
-`workspace env` 可传 `{"cache":"api-target","cache_key":"api-win64-debug"}`，把返回值仅用于目标子进程。也可让 `run` 持有该登记项的写锁。
+`workspace env` 可传 `{"cache":"api-target-1001","cache_key":"api-win64-debug"}`，把返回值仅用于目标子进程。也可让 `run` 持有该登记项的写锁。
 
 ```sh
-dev-mgmt run --repo api --service compile --cache api-target --cache-key api-win64-debug -- cargo build
+dev-mgmt run --repo api --service compile --cache api-target-1001 --cache-key api-win64-debug -- cargo build
 ```
 
 核对 `DEV_MGMT_CACHE_PATH`、`DEV_MGMT_CACHE_KEY` 及实际工具路径。可选 `env` 只接受指定缓存变量，如 `CARGO_TARGET_DIR`、`GOCACHE`、`GOMODCACHE`、`CCACHE_DIR`、`SCCACHE_DIR`、`PIP_CACHE_DIR`、`UV_CACHE_DIR`、`NUGET_PACKAGES`、`npm_config_cache` 等。其他工具按其脚本显式传路径。目录由工具按需创建。标识不符时重新核实，不覆盖原目录。`workspace env` 本身不为外部工具持锁，禁止据此推断外部进程空闲。
 
+## 进行中任务的子目录
+
+`group` 仅给任务专属目录分组，不可作为写入目标或整体删除。对组路径调用 `cache inspect`，例如 `{"task":"1001","path":".dev-mgmt/cache/packages/cargo/target/1001/debug/incremental"}`。从 `directories` 取直接子目录的 `id`、`assessment`、占用及复核提示。散文件、跳转链接及更深层目录不能当作独立子项提交。目录大小、旧应用版本、修改日期及文件名均不足以判废。
+
+1. 结合[完整构建记录](builds.md#记录使用与替代关系)、工具原生证据及实际引用核实。`current` 涵盖仍有引用或待核实的构建。`held` 为固定保留，`unknown` 需复核，`boundary` 是父级边界。证据不足的子项所有档均保留。`cache inspect` 仅传 `task` 时，`assessment` 只反映登记和记录，不代表实物未变。
+2. 旧记录没有完整清单时，核实可独立处置、已被替代且无引用的具体 ID。用 `cache review` 传 `{"task":"1001","ids":["unit-示例"],"state":"retired","evidence":"review-12"}` 预检，核实路径和依据。依据编号对应项目内可追溯且脱敏的工单、复核记录或停用决定。原样附 `plan`、`confirm:true` 才保存分类，不授权删除。已固定可用 `unknown` 重置复核。手动分类绑定当次文件集合和身份。
+3. `retired` 进入常规候选。仍有加速价值但已明确闲置且无当前引用时可核为 `idle`，从深度档开始考虑。运行、启动、回退、排队、验收、外部工具或编辑器仍需的项保留，明确要求长期保留时固定。当前构建引用不能用复核强行解除。用途确实停用后先按 `build retire` 复核该条记录。
+4. 自动判断只接受同一用途的完整成功替代。嵌套文件出现比原记录更新的写入时也会退回复核。程序无法确认原生工具是否仍然读取某个目录。若无法排除活动写入者或确认最小独立边界，继续保留。运行实例占用任务时沿用整任务保护，无权为清理而停服。
+
+共享 GOCACHE、pnpm store、uv、Gradle、Maven、NuGet、ccache 等沿用工具自身的维护机制。扩大到共享池时单独说明其他项目、离线使用、重建和回退代价，另获授权。原生工具不能限定范围就不执行。禁止拆共享对象，禁止将整个 Cargo target 或 .NET 运行输出一并清掉。
+
+## 缓存预算
+
+`cache budget` 传 `{}` 读取 `project`、`local`、`effective`。未配置时无固定上限。主会话或运维按需预检下例，确认后原样补 `plan`、`confirm:true`。这里的 40 GiB 上限、20 GiB 可用空间保留量仅是例子。
+
+```json
+{"scope":"project","limits":{"limit_bytes":42949672960,"reserve_bytes":21474836480}}
+```
+
+`scope` 为 `project` 或 `local`，分别存于 `.dev-mgmt/operations/cache-budget.yaml`、`.dev-mgmt/local/cache-budget.yaml`。每次替换该层完整设置。本机按字段覆盖项目，省略继承，零明确关闭该项，`limits:{}` 清空这一层。数值为非负字节。
+
+`cache inspect` 看 `budget`。快速检查只比较可用量与 `need_bytes` 加保留量。仅显式指定 `{"path":".dev-mgmt/cache"}` 才按实际分配量评估总上限，包含未登记目录，不含工作区外缓存。`unmeasured` 表示总量未核实，`over_limit` 表示已超上限，`low_space` 表示预计余量不足。`release_bytes` 取两个缺口中较大的值，注意 `skipped` 漏计。预算只触发评估，不自动清理、停服或中止构建。风险与用户选择未变时不重复打扰，真实空间不足时及时说明。
+
 ## 用户主动清理
 
-1. 用 `cache clean` 传 `{}` 预检所有登记，或用 `{"ids":["api-inc"]}` 限定范围。核对 `items[].retain`，按 `tiers` 展示每档的目录、影响和 `usage.reclaimable_bytes`。逻辑大小 `logical_bytes`、分配量 `allocated_bytes` 与预计可释放量不同。硬链接按所选目录合并去重，外部仍持有的文件不算可释放。稀疏、压缩、快照和并行写入等会使实际变化不同。
+按 `task`、`repo`、`module` 可缩小登记项和清理范围，缺标签的项用明确 ID。盘点时 `path` 单独控制实际计量范围。用户有空间目标时可传 `{"task":"1001","repo":"app","module":"api","goal_bytes":5368709120}`。`suggested` 按影响档位、已知构建耗时和可释放量推荐，硬链接合并计量。`enough:false` 表示仍有缺口，不扩大范围。`elapsed_ms` 是历史耗时参考，不能保证下次重建速度。目标查询不能直接确认，去掉 `goal_bytes` 后用选定 `ids` 在同一范围重新预检。空候选就保留，不传空选择执行。
+
+1. 用 `cache clean` 传 `{}` 预检所有登记，或用 `{"ids":["old-build"]}` 限定范围。核对 `items[].retain`，按 `tiers` 展示每档的目录、影响和 `usage.reclaimable_bytes`。逻辑大小 `logical_bytes`、分配量 `allocated_bytes` 与预计可释放量不同。硬链接按所选目录合并去重，外部仍持有的文件不算可释放。稀疏、压缩、快照和并行写入等会使实际变化不同。
 2. 用户没选范围时用弹框，默认推荐满足目标且代价最小的一档，也可以只看清单或取消。没有安全候选就直接说明。各档为累计范围，不把预估值相加。
 
 | 档位 | 增加的范围 | 代价 |
 | --- | --- | --- |
-| `regular` 常规 | 结束任务或已核实废弃的非依赖缓存，按 ID 明确选中的专属临时目录 | 以后重用旧版本可能要重建 |
+| `regular` 常规 | 已证明被替代的进行中任务单元，结束任务或已核实废弃的非依赖缓存，按 ID 明确选中的专属临时目录 | 以后重用旧版本可能要重建 |
 | `deep` 深度 | 闲置的增量缓存与暂停任务的专属非依赖缓存 | 下一次编译或检查可能变慢 |
 | `full` 彻底 | 其余已核实可回收的专属构建和可再下载的依赖 | 可能需联网、重新安装或全量构建，离线环境先核实来源 |
 
 3. 所有档都保留共享、未登记、仅复用入口、受保护和仍有占用的内容。检查真实进程、外部编译、文件锁、服务、验收、候选回退版本和跨任务引用。确认可重建且没有唯一原件。不要把数据库、凭据、日志、备份、报告、实验、模型、交付件或仍需启动的程序当缓存。程序只能识别部分风险，不能代替外部占用和内容判断。
 4. 原范围补 `mode`、对应档的 `plan`、`idle:true` 与 `confirm:true`。若预检传了 `ids`，执行时也传同一列表。计划变化先重算，不能擅自扩大授权。完成后复查剩余目录和可用空间，区分估算、实际变化和保留项。不要在未授权时自动停服、强删或改用系统清理命令。
+
+完成后看 `removed`、`available_before` 和 `available_after`。磁盘可用量可能也受并发写入影响。按需重新盘点剩余占用，列出保留依据与下一次开发、启动及回退的影响。
 
 ## 完结时回收
 

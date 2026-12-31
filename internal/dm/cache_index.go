@@ -15,13 +15,15 @@ const cacheFile = "local/caches.yaml"
 // An index is a set of reviewed boundaries, not a list of files to erase.
 // Absent in old workspaces. No implicit adoption by basename or age.
 type cacheEntry struct {
-	ID    string `json:"id"`
-	Path  string `json:"path"`
-	Scope string `json:"scope"`
-	Task  string `json:"task,omitempty" yaml:"task,omitempty"`
-	Kind  string `json:"kind"`
-	Key   string `json:"key,omitempty" yaml:"key,omitempty"`
-	Env   string `json:"env,omitempty" yaml:"env,omitempty"`
+	ID     string `json:"id"`
+	Path   string `json:"path"`
+	Scope  string `json:"scope"`
+	Task   string `json:"task,omitempty" yaml:"task,omitempty"`
+	Repo   string `json:"repo,omitempty" yaml:"repo,omitempty"`
+	Module string `json:"module,omitempty" yaml:"module,omitempty"`
+	Kind   string `json:"kind"`
+	Key    string `json:"key,omitempty" yaml:"key,omitempty"`
+	Env    string `json:"env,omitempty" yaml:"env,omitempty"`
 }
 type cacheIndex map[string]cacheEntry
 type cacheRegistration struct {
@@ -49,8 +51,10 @@ func cacheLocation(rel string) bool {
 
 func (c cacheEntry) valid() bool {
 	if valid(c.ID) != nil || !cacheLocation(c.Path) || safeObject(c) != nil ||
+		c.Repo != "" && valid(c.Repo) != nil || c.Module != "" && valid(c.Module) != nil ||
 		!slices.Contains([]string{"task", "shared", "orphan"}, c.Scope) ||
-		!slices.Contains([]string{"temporary", "incremental", "build", "dependency", "location"}, c.Kind) ||
+		!slices.Contains([]string{"temporary", "incremental", "build", "dependency", "location", "group"}, c.Kind) ||
+		(c.Kind == "group" && (c.Scope != "task" || c.Key != "")) ||
 		(c.Kind == "location" && (c.Scope != "task" || c.Key == "")) ||
 		(c.Scope == "task" && valid(c.Task) != nil) || (c.Scope != "task" && c.Task != "") ||
 		(c.Key != "" && valid(c.Key) != nil) || (c.Env != "" && c.Key == "") ||
@@ -125,7 +129,19 @@ func registerCache(w *workspace, a cacheRegistration) (any, error) {
 	}
 	for _, c := range a.Entries {
 		old, exists := book[c.ID]
-		if !c.valid() || w.cacheOwner(c) != nil || (exists && old != c) {
+		// Explicitly partition an existing, unbound task leaf in place.
+		// A group can never be selected for whole-directory deletion.
+		updated := old
+		if old.Repo == "" {
+			updated.Repo = c.Repo
+		}
+		if old.Module == "" {
+			updated.Module = c.Module
+		}
+		if c.Kind == "group" && slices.Contains([]string{"build", "incremental", "temporary"}, old.Kind) {
+			updated.Kind = "group"
+		}
+		if !c.valid() || w.cacheOwner(c) != nil || exists && updated != c {
 			return nil, errors.New("缓存 ID 已占用或登记范围、职责不匹配")
 		}
 		if c.Scope == "task" {
@@ -206,11 +222,23 @@ func (w *workspace) cacheHint(ids ...string) any {
 		return Object{"review": true}
 	}
 	var rows []cacheEntry
+	books := map[string]buildUsage{}
+	for _, taskID := range ids {
+		if _, seen := books[taskID]; seen {
+			continue
+		}
+		if e = w.expandGroups(book, taskID); e != nil {
+			return Object{"review": true}
+		}
+		if books[taskID], e = w.buildBook(taskID); e != nil {
+			return Object{"review": true}
+		}
+	}
 	for _, id := range keys(book) {
 		c := book[id]
-		if c.Scope == "task" && c.Kind != "location" && c.Kind != "dependency" && slices.Contains(ids, c.Task) {
+		if c.Scope == "task" && c.Kind != "location" && c.Kind != "group" && c.Kind != "dependency" && slices.Contains(ids, c.Task) {
 			path, err := w.path(c.Path)
-			if err == nil && exists(path) {
+			if err == nil && exists(path) && books[c.Task].finishCandidate(c, path) {
 				rows = append(rows, c)
 			}
 		}

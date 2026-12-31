@@ -1,8 +1,13 @@
 package dm
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 type envArgs struct {
+	Recipe   string `json:"recipe"`
+	TaskID   string `json:"task"`
 	Cache    string `json:"cache"`
 	CacheKey string `json:"cache_key"`
 	Instance string `json:"instance_id"`
@@ -20,7 +25,21 @@ func workspaceEnv(w *workspace, in envArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = w.bindCache(in, "", env); err != nil {
+	if in.Recipe != "" {
+		r, e := w.recipe(in.Recipe)
+		if e != nil {
+			return nil, e
+		}
+		if in.TaskID != "" && w.buildOwner(in.TaskID) != nil {
+			return nil, errors.New("请核实编译方案对应的任务")
+		}
+		r, e = r.resolve(in.TaskID, &in, nil)
+		if e != nil {
+			return nil, e
+		}
+		r.overlay(in.Recipe, env)
+	}
+	if err = w.bindCache(in, in.TaskID, env); err != nil {
 		return nil, err
 	}
 	return Object{"root": w.Root, "env": env}, nil

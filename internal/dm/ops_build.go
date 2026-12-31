@@ -17,10 +17,7 @@ func (w *workspace) buildInputs(d *deployment, spec opsSpec, v *version) (map[st
 			build := in
 			build.Action = "build"
 			var output buildOutput
-			if e = w.hook(spec, build, &output); e != nil {
-				return nil, e
-			}
-			if e = w.checkOutput(output); e != nil {
+			if e = w.prepareOutput(spec, build, &output); e != nil {
 				return nil, e
 			}
 			in.Output = &output

@@ -32,13 +32,13 @@ codex plugin marketplace list --json
 
 ## 2. 下载并验证正式版
 
-从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.17.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
+从 [GitHub Releases](https://github.com/fallingnight131/dev-mgmt-codex/releases/latest) 下载对应平台的 ZIP 和同版本 `SHA256SUMS`。下表以 v0.18.0 的命名为例，版本以实际标签为准。GitHub 的 Source code 包和未构建的 Git 仓库缺少可执行文件，请勿直接登记它们。
 
 | 系统 | x64 / x86_64 | ARM64 / aarch64 |
 | --- | --- | --- |
-| Windows | `dev-mgmt_0.17.0_windows_amd64.zip` | `dev-mgmt_0.17.0_windows_arm64.zip` |
-| macOS | `dev-mgmt_0.17.0_darwin_amd64.zip` | `dev-mgmt_0.17.0_darwin_arm64.zip` |
-| Linux | `dev-mgmt_0.17.0_linux_amd64.zip` | `dev-mgmt_0.17.0_linux_arm64.zip` |
+| Windows | `dev-mgmt_0.18.0_windows_amd64.zip` | `dev-mgmt_0.18.0_windows_arm64.zip` |
+| macOS | `dev-mgmt_0.18.0_darwin_amd64.zip` | `dev-mgmt_0.18.0_darwin_arm64.zip` |
+| Linux | `dev-mgmt_0.18.0_linux_amd64.zip` | `dev-mgmt_0.18.0_linux_arm64.zip` |
 
 1. Windows 用 `[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture` 判断架构，macOS 和 Linux 用 `uname -sm`。Apple 芯片的 Mac 选 darwin_arm64。
 2. 在目标目录旁的专用暂存目录中下载。核对仓库 `fallingnight131/dev-mgmt-codex`、发布标签和完整文件名。用 `Get-FileHash -Algorithm SHA256`、`shasum -a 256` 或 `sha256sum` 计算摘要，要求清单中恰好有一条对应记录且摘要匹配。缺失、重复或不一致时停止。
@@ -130,9 +130,11 @@ v0.12.0 移除了 `PostCompact`。安装后在项目外用实际安装副本检�
 
 ### 旧工作区兼容
 
-**v0.17.0 支持[跨技术栈缓存管理](README.md#缓存复用和清理)。** 无需重新初始化或改现有脚本。升级本身不扫描、接管、移动或清理旧缓存。原配置、历史任务和未选择缓存的完结计划沿用既有行为。没有 `.dev-mgmt/local/caches.yaml` 时按空索引处理，首次经确认登记才创建。用户要求整理时，先用 `cache inspect` 按项目内路径盘点，再经核实原位登记。不能从目录名、日期或任务号推断可删。解除登记只改索引。
+**v0.18.0 支持[统一编译方案](README.md#项目编译方案)、进行中任务的[旧缓存复核与预算](README.md#缓存复用和清理)。** 无需重新初始化或改现有脚本。升级本身不扫描、接管、移动或清理旧缓存。原配置、历史任务和未选择缓存的完结计划沿用既有行为。没有 `.dev-mgmt/local/caches.yaml` 时按空索引处理，首次经确认登记才创建。用户要求整理时，先用 `cache inspect` 按项目内路径盘点，再经核实原位登记。不能从目录名、日期或任务号推断可删。解除登记只改索引。
 
-回退前用新版完成已开始的含缓存交接，并用 `cache recover` 核实中断现场。旧程序不处理新票据或索引。保留这些文件和原缓存，切回新版后可继续核对。本次没有新增或修改 Hook 命令，更新后仍按客户端实际信任状态处理。
+采用新增字段前先确保相关会话均已切至新版。`.dev-mgmt/operations/builds.yaml`、`.dev-mgmt/local/builds.yaml` 和两级 `cache-budget.yaml` 均可选。项目脚本按需接入。旧登记可原位补标签，未绑定的专属叶子可确认后划分为 `group`。旧目录没有可靠记录时逐项复核，禁止按版本或日期批量清理。旧的独立命令和任务继续运行。
+
+回退前保留项目与本机元数据备份，暂停清理并复核新增组、服务配置和字段。旧版无法识别分组，不能把整个组降回可删除的旧叶子。用新版完成已开始的含缓存交接，并用 `cache recover` 核实中断现场。旧程序不处理新票据或索引。保留这些文件和原缓存，切回新版后可继续核对。本次没有新增或修改 Hook 命令，更新后仍按客户端实际信任状态处理。
 
 **v0.16.1 补充[项目成果保存规则](README.md#项目成果保存在哪里)。** 使用新版技能后，已初始化项目同样遵循工作区优先的保存和回复约定，不依赖重新初始化、模板更新或 Hook 信任状态。已有项目目录、文档导航、任务、版本和索引保持原样。新建文档导航会列出报告与交付目录。
 

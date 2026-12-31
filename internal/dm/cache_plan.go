@@ -10,6 +10,10 @@ import (
 )
 
 type cacheCleanArgs struct {
+	Task    string   `json:"task"`
+	Repo    string   `json:"repo"`
+	Module  string   `json:"module"`
+	Goal    int64    `json:"goal_bytes"`
 	IDs     []string `json:"ids"`
 	Mode    string   `json:"mode"`
 	Plan    string   `json:"plan"`
@@ -25,6 +29,9 @@ type cacheGrant struct {
 	Usage  cacheUsage `json:"usage"`
 }
 type cacheChoice struct {
+	Status        string     `json:"status,omitempty"`
+	Evidence      string     `json:"evidence,omitempty"`
+	Cost          int64      `json:"elapsed_ms,omitempty"`
 	Entry         cacheEntry `json:"entry"`
 	State         string     `json:"state,omitempty"`
 	Tier          string     `json:"tier,omitempty"`
@@ -33,8 +40,9 @@ type cacheChoice struct {
 	stamp, rootID string
 }
 type cacheReport struct {
-	Items []cacheChoice         `json:"items"`
-	Tiers map[string]cacheGrant `json:"tiers"`
+	Suggested *cacheSuggestion      `json:"suggested,omitempty"`
+	Items     []cacheChoice         `json:"items"`
+	Tiers     map[string]cacheGrant `json:"tiers"`
 }
 
 // Even v1 projects without resource-level concurrency hold a run lease.
@@ -155,7 +163,7 @@ func (c cacheEntry) tier(state string, explicit bool) int {
 	}
 }
 
-func (w *workspace) cacheChoice(c cacheEntry, explicit bool, finishing []string) (cacheChoice, cacheScan) {
+func (w *workspace) cacheChoice(c cacheEntry, explicit bool, finishing []string, b buildUsage) (cacheChoice, cacheScan) {
 	row := cacheChoice{Entry: c}
 	keep := func(reason string) (cacheChoice, cacheScan) {
 		row.Retain, row.Usage.Reclaim = reason, 0
@@ -163,6 +171,9 @@ func (w *workspace) cacheChoice(c cacheEntry, explicit bool, finishing []string)
 	}
 	if c.Scope == "shared" {
 		return keep("项目共享")
+	}
+	if c.Kind == "group" {
+		return keep("仅按子项复核，禁止整目录回收")
 	}
 	if c.Kind == "location" {
 		return keep("仅复用入口，保留启动程序与混合目录")
@@ -183,9 +194,25 @@ func (w *workspace) cacheChoice(c cacheEntry, explicit bool, finishing []string)
 	if err := w.cacheInUse(c); err != nil {
 		return keep(err.Error())
 	}
+	note, classified := b.Notes[c.ID]
+	row.Status, row.Evidence, row.Cost = note.State, note.Evidence, note.Cost
+	if classified && (note.State == "held" || note.State != "retired" && note.State != "idle") {
+		return keep("已固定或需复核")
+	}
+	if b.claims(c, row.State != "closed" && finishing == nil) {
+		row.Status = "current"
+		return keep("仍有构建引用或未完成的构建")
+	}
 	path, e := w.path(c.Path)
 	if e != nil {
 		return keep("路径需要复核")
+	}
+	if c.Kind == "unit" && !classified {
+		if row.State != "closed" && finishing == nil || !b.finishCandidate(c, path) {
+			row.Status = "unknown"
+			return keep("尚未证明可独立回收")
+		}
+		row.Status = "verified"
 	}
 	st, e := os.Lstat(path)
 	if e != nil || !st.IsDir() {
@@ -196,8 +223,18 @@ func (w *workspace) cacheChoice(c cacheEntry, explicit bool, finishing []string)
 	if e != nil || scan.unsafe(c.Path) {
 		return keep("存在保护项、链接或无法核实的文件")
 	}
+	if classified && !note.matches(path, c, scan) {
+		row.Status = "unknown"
+		return keep("分类后目录或内容有变化，请重新复核")
+	}
 	row.stamp, row.rootID = scan.stamp, scan.rootID
 	row.Tier = cacheModes[c.tier(row.State, explicit)]
+	if classified && c.Kind != "dependency" {
+		row.Tier = "deep"
+		if note.State == "retired" {
+			row.Tier = "regular"
+		}
+	}
 	if finishing != nil {
 		row.Tier = "finish"
 	}
@@ -207,6 +244,10 @@ func (w *workspace) cacheChoice(c cacheEntry, explicit bool, finishing []string)
 // Derive all three choices in one scan. A file shared across two selected
 // directories contributes space only once and only if all links are selected.
 func (w *workspace) cachePlans(ids, finishing []string) (cacheReport, error) {
+	return w.selectCaches(cacheCleanArgs{IDs: ids}, finishing)
+}
+func (w *workspace) selectCaches(a cacheCleanArgs, finishing []string) (cacheReport, error) {
+	ids, taskID, goal := a.IDs, a.Task, a.Goal
 	out := cacheReport{Items: []cacheChoice{}, Tiers: map[string]cacheGrant{}}
 	if e := member(w); e != nil {
 		return out, e
@@ -218,6 +259,16 @@ func (w *workspace) cachePlans(ids, finishing []string) (cacheReport, error) {
 	if e != nil {
 		return out, e
 	}
+	if taskID != "" {
+		if e = w.buildOwner(taskID); e != nil {
+			return out, e
+		}
+	}
+	if e = w.expandGroups(book, taskID); e != nil {
+		return out, e
+	}
+	usage := map[string]buildUsage{}
+	sizes := map[string]cacheMeasure{}
 	explicit := ids != nil
 	if !explicit {
 		ids = keys(book)
@@ -240,10 +291,24 @@ func (w *workspace) cachePlans(ids, finishing []string) (cacheReport, error) {
 		if !ok {
 			return out, fmt.Errorf("缓存 %q 未登记", id)
 		}
-		row, scan := w.cacheChoice(c, explicit, finishing)
+		if !c.matches(taskID, a.Repo, a.Module) {
+			if explicit {
+				return out, errors.New("缓存任务、仓库或模块范围不匹配")
+			}
+			continue
+		}
+		if _, loaded := usage[c.Task]; !loaded && c.Task != "" && w.cacheOwner(c) == nil {
+			if usage[c.Task], e = w.buildBook(c.Task); e != nil {
+				return out, e
+			}
+		}
+		row, scan := w.cacheChoice(c, explicit, finishing, usage[c.Task])
 		out.Items = append(out.Items, row)
 		if row.Retain != "" {
 			continue
+		}
+		if goal > 0 {
+			sizes[id] = scan.cacheMeasure
 		}
 		for i := slices.Index(modes, row.Tier); i < len(modes); i++ {
 			k := modes[i]
@@ -255,7 +320,11 @@ func (w *workspace) cachePlans(ids, finishing []string) (cacheReport, error) {
 			if finishing != nil {
 				state = "finish"
 			}
-			proofs[i] = append(proofs[i], fingerprint([]any{c, state, scan.stamp}))
+			proof := []any{c, state, scan.stamp}
+			if row.Status != "" {
+				proof = append(proof, usage[c.Task].Notes[id])
+			}
+			proofs[i] = append(proofs[i], fingerprint(proof))
 			measures[i].merge(scan.cacheMeasure)
 		}
 	}
@@ -268,14 +337,21 @@ func (w *workspace) cachePlans(ids, finishing []string) (cacheReport, error) {
 		}
 		out.Tiers[mode] = g
 	}
+	if goal > 0 {
+		s := suggestCaches(uint64(goal), out.Items, sizes)
+		out.Suggested = &s
+	}
 	return out, nil
 }
 
 func cleanCache(w *workspace, a cacheCleanArgs) (any, error) {
+	if a.Goal < 0 || a.Goal > 0 && a.Confirm {
+		return nil, errors.New("空间目标只用于推荐，请用选定的 IDs 重新预检再确认")
+	}
 	if a.Mode != "" && !slices.Contains(cacheModes, a.Mode) {
 		return nil, errors.New("选择 regular、deep 或 full")
 	}
-	report, e := w.cachePlans(a.IDs, nil)
+	report, e := w.selectCaches(a, nil)
 	if e != nil || !a.Confirm {
 		return report, e
 	}

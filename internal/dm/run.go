@@ -19,7 +19,7 @@ import (
 var errRunTimeout = errors.New("RUN_TIMEOUT 命令超时")
 var errRunInterrupted = errors.New("RUN_INTERRUPTED 命令已中断")
 
-const runUsage = "dev-mgmt [--root PATH] [--session ID] run --service NAME [--profile NAME] [--instance ID] [--task ID] [--repo ID] [--isolated] [--cache ID --cache-key KEY] [--check NAME --toolchain ID --test-env ID [--sample FILE]... [--reuse]] [--cwd SUBDIR] [--timeout 30m] -- PROGRAM [ARG...]"
+const runUsage = "dev-mgmt [--root PATH] [--session ID] run --service NAME [--profile NAME] [--instance ID] [--task ID] [--repo ID] [--isolated] [--cache ID --cache-key KEY] [--check NAME --toolchain ID --test-env ID [--sample FILE]... [--reuse]] [--cwd SUBDIR] [--timeout 30m] (-- PROGRAM [ARG...] | --recipe NAME [--build-env KEY=VALUE] [-- EXTRA...])"
 
 // Options after the separator belong entirely to the child, even --version.
 func runIndex(args []string) int {
@@ -43,6 +43,7 @@ type runOptions struct {
 	root, actor, task, repo, cwd string
 	timeout                      time.Duration
 	argv                         []string
+	overrides                    map[string]string
 }
 
 func parseRun(args []string) (runOptions, error) {
@@ -65,15 +66,32 @@ func parseRun(args []string) (runOptions, error) {
 	f.StringVar(&r.Service, "service", "", "")
 	f.StringVar(&r.Cache, "cache", "", "")
 	f.StringVar(&r.CacheKey, "cache-key", "", "")
+	f.StringVar(&r.Recipe, "recipe", "", "")
+	f.Func("build-env", "", func(value string) error {
+		key, v, ok := strings.Cut(value, "=")
+		if !ok {
+			return errors.New("需要 KEY=VALUE")
+		}
+		if r.overrides == nil {
+			r.overrides = map[string]string{}
+		}
+		r.overrides[key] = v
+		return checkBuildEnv(r.overrides)
+	})
 	f.DurationVar(&r.timeout, "timeout", 30*time.Minute, "")
 	i := slices.Index(args, "--")
-	if i < 0 || i+1 >= len(args) || f.Parse(args[:i]) != nil || f.NArg() != 0 || args[i+1] == "" || r.timeout <= 0 || valid(r.Service) != nil {
+	if i < 0 {
+		i = len(args)
+	} else if i+1 < len(args) {
+		r.argv = args[i+1:]
+	}
+	if f.Parse(args[:i]) != nil || f.NArg() != 0 || r.timeout <= 0 || valid(r.Service) != nil ||
+		r.Recipe == "" && (len(r.argv) == 0 || r.argv[0] == "" || len(r.overrides) > 0) {
 		return r, errors.New(runUsage)
 	}
 	if (r.reuse || r.check != "" || r.chain != "" || r.testEnv != "" || len(r.samples) > 0) && valid(r.repo, r.check, r.chain, r.testEnv) != nil {
 		return r, errors.New(runUsage)
 	}
-	r.argv = args[i+1:]
 	return r, nil
 }
 
@@ -114,10 +132,12 @@ func (w *workspace) runIdle(actor string) error {
 }
 
 type runScope struct {
-	checkFile, root string
-	dir             string
-	env             map[string]string
-	release         func()
+	recipe               *buildRecipe
+	recipeSource, taskID string
+	checkFile, root      string
+	dir                  string
+	env                  map[string]string
+	release              func()
 }
 
 // Each invocation loads its own configuration, even when concurrent
@@ -171,6 +191,30 @@ func (w workspace) reserveRun(r runOptions) (runScope, error) {
 			}
 		}
 	}
+	if r.Recipe != "" {
+		recipe, err := w.recipe(r.Recipe)
+		if err != nil {
+			return scope, err
+		}
+		if r.cwd != "" && r.cwd != recipe.Cwd || r.repo != "" && recipe.Repo != "" && r.repo != recipe.Repo {
+			return scope, errors.New("编译方案和仓库或工作目录不一致")
+		}
+		scope.recipeSource = fingerprint(recipe)
+		r.cwd = recipe.Cwd
+		if recipe.Repo != "" {
+			r.repo = recipe.Repo
+		} else {
+			recipe.Repo = r.repo
+		}
+		if self.Role == "development" {
+			scope.taskID = self.Task
+		}
+		recipe, err = recipe.resolve(scope.taskID, &r.envArgs, r.overrides)
+		if err != nil {
+			return scope, err
+		}
+		scope.recipe = &recipe
+	}
 	scope.dir, e = w.runDir(self, r)
 	if e != nil {
 		return scope, e
@@ -184,6 +228,9 @@ func (w workspace) reserveRun(r runOptions) (runScope, error) {
 	}
 	if e = w.bindCache(r.envArgs, r.task, scope.env); e != nil {
 		return scope, e
+	}
+	if scope.recipe != nil {
+		scope.recipe.overlay(r.Recipe, scope.env)
 	}
 	if r.isolated {
 		release, e := w.readerLease(runLease(w.Actor))
@@ -303,12 +350,39 @@ func (w *workspace) run(ctx context.Context, r runOptions) (any, int, error) {
 		return nil, 1, e
 	}
 	defer s.release()
+	extra := len(r.argv) > 0 || len(r.overrides) > 0
+	if s.recipe != nil {
+		r.argv = append(slices.Clone(s.recipe.Command), r.argv...)
+	}
 	cmd, e := childCommand(r.argv, s.dir)
 	if e != nil {
 		return nil, 1, e
 	}
 	cmd.Dir = s.dir
+	var attempt *buildAttempt
+	if s.recipe != nil {
+		attempt = &buildAttempt{recipe: *s.recipe, id: r.Recipe, task: s.taskID, dir: s.dir, extra: extra, source: s.recipeSource}
+		if e = attempt.start(w); e != nil {
+			return nil, 1, e
+		}
+		if attempt.recipe.ReportGroup != "" {
+			if e = attempt.prepareReport(w, s.env); e != nil {
+				return nil, 1, e
+			}
+		}
+	}
 	cmd.Env = childEnv(s.env, s.dir)
+	data, code, err := w.runPrepared(ctx, cmd, r, s)
+	if attempt != nil {
+		data, code, err = attempt.finish(w, data, code, err)
+		if report, e := w.space(0); e == nil && (report.Limit != nil || report.Reserve != nil) {
+			data.(Object)["budget"] = report
+		}
+	}
+	return data, code, err
+}
+
+func (w *workspace) runPrepared(ctx context.Context, cmd *exec.Cmd, r runOptions, s runScope) (any, int, error) {
 	if r.check != "" {
 		return w.runCheck(ctx, cmd, r, s)
 	}

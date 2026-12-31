@@ -97,6 +97,10 @@ func (w *workspace) serviceVersion(spec opsSpec, id string, v *version, jobs map
 }
 func (w *workspace) serviceKeys(spec opsSpec, id string, v *version, jobs map[string]job, j *job) error {
 	s := spec.Services[id]
+	if s.Resolved != nil {
+		content := s.Resolved.artifact()
+		s.Resolved = &content
+	}
 	refs := map[string]string{}
 	for _, repo := range s.Build {
 		if spec.Run != nil && spec.Run.Direct[repo] != "" {
@@ -163,6 +167,9 @@ func (w *workspace) serviceKeys(spec opsSpec, id string, v *version, jobs map[st
 			return errors.New("artifact 需要独立的构建入口")
 		}
 		j.BuildKey = fingerprint([]any{id, refs, deps, s.Inputs, build, scripts[build[0]], runtime.GOOS, runtime.GOARCH, spec.Placements[id].Runtime, spec.Mode})
+		if s.Resolved != nil {
+			j.BuildKey = fingerprint([]any{j.BuildKey, s.Recipe, s.Resolved})
+		}
 	}
 	// Runtime dependencies affect endpoint compatibility, not the build.
 	// Do not include unrelated ports, repository HEADs or the whole profile.

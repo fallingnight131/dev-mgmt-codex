@@ -161,6 +161,9 @@ func mockService() error {
 		}
 		return enc.Encode(reply)
 	case "build":
+		if scenario == "recipe" && (in.Recipe == nil || in.Recipe.Module != "app" || os.Getenv("CARGO_INCREMENTAL") != "0" || os.Getenv("DEV_MGMT_BUILD_RECIPE") != "daily") {
+			return fmt.Errorf("expected shared build recipe")
+		}
 		if scenario == "build fails" {
 			return fmt.Errorf("build failure")
 		}

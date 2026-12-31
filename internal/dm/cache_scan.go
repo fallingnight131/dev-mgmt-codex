@@ -84,6 +84,7 @@ type cacheScan struct {
 	cacheMeasure
 	rootID    string
 	stamp     string
+	newest    int64
 	protected bool
 	programs  bool
 	nodes     []cacheNode
@@ -146,6 +147,7 @@ func scanCache(root string, manifest bool) (cacheScan, error) {
 			v.add(s, 1)
 		}
 		node := cacheNode{rel, s, info.Mode(), info.Size(), info.ModTime().UnixNano()}
+		v.newest = max(v.newest, node.mtime)
 		fmt.Fprintf(h, "%q %d %d %d %d %d %d %d\n", rel, s.disk, s.node, s.links, s.bytes, node.mode, node.size, node.mtime)
 		if manifest {
 			v.nodes = append(v.nodes, node)
@@ -157,9 +159,12 @@ func scanCache(root string, manifest bool) (cacheScan, error) {
 }
 
 type cacheInspectArgs struct {
-	Path string `json:"path"`
-	Key  string `json:"key"`
-	Need int64  `json:"need_bytes"`
+	Task   string `json:"task"`
+	Repo   string `json:"repo"`
+	Module string `json:"module"`
+	Path   string `json:"path"`
+	Key    string `json:"key"`
+	Need   int64  `json:"need_bytes"`
 }
 
 func inspectCache(w *workspace, a cacheInspectArgs) (any, error) {
@@ -173,13 +178,28 @@ func inspectCache(w *workspace, a cacheInspectArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	free, err := cacheFree(w.Root)
+	space, err := w.space(a.Need)
 	if err != nil {
 		return nil, err
 	}
+	if a.Task != "" {
+		if err = w.buildOwner(a.Task); err != nil {
+			return nil, err
+		}
+	}
 	rows := []cacheEntry{}
+	var history buildUsage
+	status := map[string]Object{}
+	if a.Task != "" {
+		if history, err = w.buildBook(a.Task); err != nil {
+			return nil, err
+		}
+	}
 	for _, id := range keys(book) {
 		c := book[id]
+		if !c.matches(a.Task, a.Repo, a.Module) {
+			continue
+		}
 		if a.Key != "" {
 			if c.Key != a.Key || c.Scope == "orphan" {
 				continue
@@ -192,8 +212,14 @@ func inspectCache(w *workspace, a cacheInspectArgs) (any, error) {
 			}
 		}
 		rows = append(rows, c)
+		if a.Task != "" {
+			status[c.ID] = history.assess(c)
+		}
 	}
-	out := Object{"entries": rows, "available_bytes": free, "low_space": free < uint64(a.Need)}
+	out := Object{"entries": rows, "available_bytes": space.Available, "low_space": space.Status == "low_space", "budget": space}
+	if a.Task != "" {
+		out["assessment"] = status
+	}
 	if a.Path == "" {
 		return out, nil
 	}
@@ -203,6 +229,9 @@ func inspectCache(w *workspace, a cacheInspectArgs) (any, error) {
 	dir, err := w.path(a.Path)
 	if err != nil {
 		return nil, err
+	}
+	if info, e := os.Lstat(dir); e == nil && !info.IsDir() {
+		return nil, errors.New("盘点路径不是普通目录")
 	}
 	children, err := os.ReadDir(dir)
 	if os.IsNotExist(err) && a.Path == cacheRoot {
@@ -216,6 +245,15 @@ func inspectCache(w *workspace, a cacheInspectArgs) (any, error) {
 	byPath := map[string]cacheEntry{}
 	for _, c := range book {
 		byPath[strings.ToLower(c.Path)] = c
+	}
+	group := byPath[strings.ToLower(a.Path)]
+	if group.ID != "" && !group.matches(a.Task, a.Repo, a.Module) {
+		return nil, errors.New("指定的目录和盘点范围不符")
+	}
+	if group.Kind == "group" && a.Task == "" && w.cacheOwner(group) == nil {
+		if history, err = w.buildBook(group.Task); err != nil {
+			return nil, err
+		}
 	}
 	for _, item := range children {
 		// Do not surface arbitrary file names, secret paths or external link targets.
@@ -235,12 +273,24 @@ func inspectCache(w *workspace, a cacheInspectArgs) (any, error) {
 			continue
 		}
 		c, known := byPath[strings.ToLower(sub)]
-		row := Object{"path": sub, "usage": scan.inventory(), "review": !known || scan.unsafe(sub) || c.Kind == "location" || c.Scope == "shared"}
+		row := Object{"path": sub, "usage": scan.inventory(), "review": !known || scan.unsafe(sub) || c.Kind == "group" || c.Kind == "location" || c.Scope == "shared"}
 		if known {
 			row["id"] = c.ID
+		} else if group.Kind == "group" && w.cacheOwner(group) == nil {
+			child := cacheChild(group, item.Name())
+			row["id"] = child.ID
+			assessment := history.assess(child)
+			if d, ok := history.Notes[child.ID]; ok && (d.State == "retired" || d.State == "idle") && !d.matches(filepath.Join(dir, item.Name()), child, scan) {
+				assessment = Object{"status": "unknown", "reason": "目录或内容已变化"}
+			}
+			row["assessment"] = assessment
+			row["review"] = scan.unsafe(sub) || assessment["status"] == "unknown"
 		}
 		items = append(items, row)
 	}
 	out["directories"], out["loose_files"], out["usage"] = items, loose.inventory(), total.inventory()
+	if a.Path == cacheRoot {
+		out["budget"] = space.cacheLimits.evaluate(space.Available, a.Need, &total.cacheUsage)
+	}
 	return out, nil
 }

@@ -109,11 +109,11 @@ func TestCacheChangedOrMissingBoundaries(t *testing.T) {
 		t.Fatal("lost cleanup error")
 	}
 	guest := s.workspace("other")
-	if row, _ := guest.cacheChoice(c, true, nil); row.Retain == "" {
+	if row, _ := guest.cacheChoice(c, true, nil, buildUsage{}); row.Retain == "" {
 		t.Fatal("unknown actor")
 	}
 	c.Task = "2"
-	if row, _ := w.cacheChoice(c, true, nil); row.Retain == "" {
+	if row, _ := w.cacheChoice(c, true, nil, buildUsage{}); row.Retain == "" {
 		t.Fatal("missing task")
 	}
 	if _, e = scanCache(s.file("missing"), false); e == nil {

@@ -68,6 +68,13 @@ func (w *workspace) checkInputs(cmd *exec.Cmd, r runOptions, s runScope) (string
 		changed[name] = h
 	}
 	inputs := map[string]string{}
+	if s.recipe != nil {
+		stamp, err := s.recipe.inputs(s.dir)
+		if err != nil {
+			return "", err
+		}
+		inputs[".dev-mgmt/recipe-inputs"] = stamp
+	}
 	for _, name := range []string{"AGENTS.md", "AGENTS.override.md", meta + "/workspace.yaml", meta + "/repositories.yaml", meta + "/services.yaml", meta + "/environments.yaml"} {
 		p, e := w.path(name)
 		if e != nil {
@@ -94,7 +101,7 @@ func (w *workspace) checkInputs(cmd *exec.Cmd, r runOptions, s runScope) (string
 	if e != nil {
 		return "", e
 	}
-	env := slices.Clone(cmd.Env)
+	env := slices.DeleteFunc(slices.Clone(cmd.Env), func(s string) bool { return strings.HasPrefix(s, "DEV_MGMT_BUILD_NONCE=") })
 	slices.Sort(env)
 	return fingerprint([]any{"check-v1", cmd.Dir, cmd.Path, exe, r.argv, r.chain, r.testEnv, env, head, digest([]byte(index)), changed, inputs}), nil
 }

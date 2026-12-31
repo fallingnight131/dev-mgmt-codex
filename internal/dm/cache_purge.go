@@ -11,11 +11,13 @@ import (
 const cacheJournalPath = "local/cache-cleanup.yaml"
 
 type cacheJournal struct {
-	Grant  cacheGrant        `json:"selection"`
-	Roots  map[string]string `json:"roots"`
-	Ticket string            `json:"ticket"`
-	Stage  string            `json:"stage"`
-	Done   []string          `json:"removed,omitempty" yaml:"removed,omitempty"`
+	AvailableBefore *uint64           `json:"available_before,omitempty" yaml:"available_before,omitempty"`
+	AvailableAfter  *uint64           `json:"available_after,omitempty" yaml:"available_after,omitempty"`
+	Grant           cacheGrant        `json:"selection"`
+	Roots           map[string]string `json:"roots"`
+	Ticket          string            `json:"ticket"`
+	Stage           string            `json:"stage"`
+	Done            []string          `json:"removed,omitempty" yaml:"removed,omitempty"`
 }
 
 func (j cacheJournal) pending() bool {
@@ -103,6 +105,9 @@ func recoverCache(w *workspace, a cacheRecovery) (any, error) {
 // unlink. Delete only rechecked entries through a confined directory handle.
 func (w *workspace) purgeCaches(g cacheGrant, items []cacheChoice) (cacheJournal, error) {
 	j := cacheJournal{Grant: g, Ticket: token(), Stage: "staging", Roots: map[string]string{}}
+	if free, err := cacheFree(w.Root); err == nil {
+		j.AvailableBefore = &free
+	}
 	stamps := map[string]string{}
 	for _, item := range items {
 		if item.Retain == "" && slices.Contains(g.Paths, item.Entry.Path) {
@@ -147,6 +152,9 @@ func (w *workspace) purgeCaches(g cacheGrant, items []cacheChoice) (cacheJournal
 		}
 	}
 	j.Stage = "done"
+	if free, err := cacheFree(w.Root); err == nil {
+		j.AvailableAfter = &free
+	}
 	return j, w.save(cacheJournalPath, j)
 }
 

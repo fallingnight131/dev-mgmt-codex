@@ -10,6 +10,8 @@ import (
 
 type commands map[string][]string
 type service struct {
+	Recipe        string              `json:"recipe,omitempty" yaml:"recipe,omitempty"`
+	Resolved      *buildRecipe        `json:"resolved_recipe,omitempty" yaml:"-"`
 	Launch        string              `json:"launch,omitempty" yaml:"launch,omitempty"`
 	RuntimeInputs map[string]string   `json:"runtime_inputs,omitempty" yaml:"runtime_inputs,omitempty"`
 	Persistent    bool                `json:"persistent,omitempty" yaml:"persistent,omitempty"`
@@ -219,6 +221,23 @@ func (w *workspace) spec(name string) (opsSpec, error) {
 		}
 		if e := validateStructure(s); e != nil {
 			return e
+		}
+		if s.Recipe != "" {
+			r, err := w.recipe(s.Recipe)
+			if err != nil {
+				return err
+			}
+			if len(s.Actions["build"]) == 0 || !slices.Contains(s.Build, r.Repo) || r.ReportGroup != "" {
+				return errors.New("服务编译方案需要对应的构建仓库和构建动作")
+			}
+			s.Resolved = &r
+			// Services with scoped inputs must include the recipe's lock
+			// files and scripts. Otherwise the full tree is already covered.
+			if len(s.Paths[r.Repo]) > 0 {
+				for _, file := range r.Inputs {
+					s.Paths[r.Repo] = append(s.Paths[r.Repo], filepath.ToSlash(filepath.Join(r.Cwd, file)))
+				}
+			}
 		}
 		x.Services[id] = s
 		x.Hosts[binding.Host] = env

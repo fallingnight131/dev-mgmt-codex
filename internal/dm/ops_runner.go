@@ -53,9 +53,10 @@ func (s opsSpec) dependencies(id string) map[string]serviceEndpoint {
 }
 
 type hookInput struct {
-	BuildKey string `json:"build_key,omitempty"`
-	Mode     string `json:"mode,omitempty" yaml:"mode,omitempty"`
-	Database string `json:"database,omitempty" yaml:"database,omitempty"`
+	Recipe   *buildRecipe `json:"recipe,omitempty"`
+	BuildKey string       `json:"build_key,omitempty"`
+	Mode     string       `json:"mode,omitempty" yaml:"mode,omitempty"`
+	Database string       `json:"database,omitempty" yaml:"database,omitempty"`
 
 	Runtime      string                     `json:"runtime,omitempty"`
 	Dependencies map[string]serviceEndpoint `json:"dependencies,omitempty"`
@@ -181,6 +182,14 @@ func (w *workspace) hook(spec opsSpec, input hookInput, output any) error {
 	projectEnv, e := w.scopedEnv(input.Profile, input.Service, input.Instance)
 	if e != nil {
 		return e
+	}
+	if input.Action == "build" && service.Resolved != nil {
+		recipe, free, err := w.opsRecipe(service, input.Directories, projectEnv)
+		if err != nil {
+			return err
+		}
+		defer free()
+		input.Recipe = &recipe
 	}
 	// Give service launchers explicit destinations. The control script's
 	// reply and stderr remain private and are never copied into service logs.

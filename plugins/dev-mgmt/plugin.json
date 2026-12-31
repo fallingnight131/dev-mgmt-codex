@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dev-mgmt",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "在同一任务中推进调研、实验和开发，按需追加仓库、释放和恢复工作树，跨会话检索和复用任务成果。支持原生 Git、评审交付、预览、验收、图册和手动会话交接。",
   "extensions": {
     "com.openai": {

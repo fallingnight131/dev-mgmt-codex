@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-const Version = "0.17.0"
+const Version = "0.18.0"
 
 type Object = map[string]any
 type empty struct{}
@@ -48,6 +48,10 @@ func decode(data []byte, dst any) error {
 }
 
 var actions = map[string]handler{
+	"build inspect":          command(inspectBuild),
+	"build retire":           command(retireBuild),
+	"cache budget":           command(cacheBudget),
+	"cache review":           command(reviewCache),
 	"cache inspect":          command(inspectCache),
 	"cache register":         command(registerCache),
 	"cache clean":            command(cleanCache),
